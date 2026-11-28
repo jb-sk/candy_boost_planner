@@ -12,6 +12,9 @@
  *     生成済み索引(pokemon-names.ts)の古い値は needs_regenerate=true として返し、再生成へ進める。
  *   - 生成後検証（--verify-generated）: 読み取り専用。未反映の修正や生成済み索引の不整合をすべてエラーにする。
  *
+ * pokesleep-tool にあって Wiki に対応行が無いレコードはゲーム未実装として [PENDING] で保留し、
+ * エラーにもマスター追加もしない（判定条件は collectPendingNitoyonEntries）。Wiki に載れば通常の突合に戻る。
+ *
  * Usage:
  *   POKESLEEP_TOOL_PATH=<path> node scripts/verify-form-mapping.mjs [--db <path>] [--master <path>] [--names <path>]
  *     [--form-ja-to-number <path>] [--form-label-ja-to-en <path>] [--form-aliases <path>]
@@ -325,6 +328,50 @@ export function extractExistingDexNosFromMasterTs(masterTsContent, sourceLabel =
   return new Set(parsePokemonMasterEntriesFromTs(masterTsContent, sourceLabel).map((e) => e.dexNo));
 }
 
+/**
+ * 既存の pokemon-master.ts から idForm 集合を TypeScript AST で厳密に抽出する。
+ * @param {string} masterTsContent
+ * @param {string} [sourceLabel]
+ */
+export function extractExistingIdFormsFromMasterTs(masterTsContent, sourceLabel = "pokemon-master.ts") {
+  return new Set(parsePokemonMasterEntriesFromTs(masterTsContent, sourceLabel).map((e) => e.idForm));
+}
+
+/**
+ * 既存の pokemon-master.ts から (dexNo, form, idForm, formLabelJa) 一覧を抽出する。
+ * formLabelJa（通常フォームは null）を保持することで、フォーム番号の付け替え・再利用が起きても
+ * 同じラベルの Wiki 行が残っているかを正確に判定できる。
+ * @param {string} masterTsContent
+ * @param {string} [sourceLabel]
+ */
+export function extractExistingFormsFromMasterTs(masterTsContent, sourceLabel = "pokemon-master.ts") {
+  return parsePokemonMasterEntriesFromTs(masterTsContent, sourceLabel).map((e) => {
+    const rawLabel =
+      typeof e.row.formLabelJa === "string"
+        ? normalize(e.row.formLabelJa) || null
+        : e.row.formLabelJa === null
+          ? null
+          : typeof e.row.nameJa === "string"
+            ? splitPokemonNameAndForm(e.row.nameJa, {}).formLabelJa
+            : null;
+    const rawIng = e.row.ingredients;
+    const profile = {
+      specialty: typeof e.row.specialty === "string" && VALID_SPECIALTIES.has(e.row.specialty) ? e.row.specialty : null,
+      type: typeof e.row.type === "string" && VALID_TYPES.has(e.row.type) ? e.row.type : null,
+      ingredients: isValidIngredientsObject(rawIng)
+        ? { a: rawIng.a, b: rawIng.b, c: rawIng.c ?? null }
+        : null,
+    };
+    return {
+      dexNo: e.dexNo,
+      form: e.form,
+      idForm: e.idForm,
+      formLabelJa: rawLabel,
+      profile,
+    };
+  });
+}
+
 function buildEnToJaMap(formLabelJaToEn) {
   /** @type {Record<string, string[]>} */
   const m = {};
@@ -354,8 +401,12 @@ function extractNitoyonProfile(p) {
   const ingB = typeof p?.ing2?.name === "string" ? p.ing2.name : null;
   const ingC = typeof p?.ing3?.name === "string" ? p.ing3.name : null;
   const specialty = typeof p?.specialty === "string" ? p.specialty : null;
+  const rawType = typeof p?.type === "string" && p.type.trim() ? p.type.trim() : null;
+  const normalizedType = rawType ? `${rawType[0].toUpperCase()}${rawType.slice(1).toLowerCase()}` : null;
+  const type = normalizedType && VALID_TYPES.has(normalizedType) ? normalizedType : null;
   return {
     specialty,
+    type,
     ingredients: ingA && ingB ? { a: ingA, b: ingB, c: ingC ?? null } : null,
   };
 }
@@ -564,10 +615,11 @@ function collectFormNamesIssues(nitoyonFormMap, nitoyonFormNames) {
 }
 
 /**
- * すでに Wiki 側に直接行が存在する旧エイリアス、およびエイリアス本体がない孤立メタデータを検出する。
+ * すでに Wiki 側に直接行が存在する旧エイリアス、Wiki に参照先種が存在しない無効エイリアス、
+ * およびエイリアス本体がない孤立メタデータを検出する。
  * 直接行優先ルールを生成器と検証器で一致させ、旧エイリアス残存による誤上書き・誤検証を防ぐ。
  */
-function collectStaleAliasIssues(formAliases, wikiFormsByDex) {
+function collectStaleAliasIssues(formAliases, wikiFormsByDex, approvedRemovedInWiki = new Set()) {
   /** @type {string[]} */
   const issues = [];
   const activeAliasKeys = new Set();
@@ -583,6 +635,10 @@ function collectStaleAliasIssues(formAliases, wikiFormsByDex) {
     if (wikiFormsByDex.get(dexNo)?.has(aliasForm)) {
       issues.push(
         `旧エイリアス "${key}":${String(rawTarget)} は不要です（Wiki に #${dexNo} form=${aliasForm} の直接行が存在します）。form-aliases.json から "${key}" と付随する _ingredientOverrides / _normalFallbackReasons を削除してください`,
+      );
+    } else if (!wikiFormsByDex.has(dexNo) && !approvedRemovedInWiki.has(dexNo)) {
+      issues.push(
+        `#${dexNo}: alias "${key}":${String(rawTarget)} の参照先 #${dexNo} が Wiki 側に存在しません。手動で form-aliases.json を確認してください`,
       );
     }
   }
@@ -687,8 +743,8 @@ function validateAliasTarget({
 
 /**
  * formMap のエントリ（例: Halloween2=12）が form-ja-to-number.json に直接無くても、
- * そのフォームを持つ pokemon.json 上の対象ポケモンが妥当な form-aliases.json 経由で
- * Wiki 側のフォームへ解決できているかを判定する。
+ * そのフォームを持つ pokemon.json 上の対象ポケモンが「妥当な form-aliases.json / 直接行 / 承認削除 /
+ * Wiki 未収録による保留」のいずれかで説明できているかを判定する。
  * - 元々 pokemon.json に対象ポケモンが 0 件なら空真にせず false。
  * - 明示承認で実際に Wiki から消えた種は対象から除外し、承認削除の結果 0 件になった場合は true。
  */
@@ -700,12 +756,14 @@ function isFormResolvedByAliases({
   wikiFormsByDex,
   formAliases,
   approvedRemovedInWiki,
+  pending = new Map(),
 }) {
   const members = nitoyonByFormEn.get(enName) || [];
   if (members.length === 0) return false;
   const activeMembers = members.filter((m) => !approvedRemovedInWiki.has(m.id));
   if (activeMembers.length === 0) return true;
   return activeMembers.every((member) => {
+    if (pending.has(`${member.id}:${member.formNum}`)) return true;
     const wikiEntries = wikiByDex.get(member.id);
     const wikiForms = wikiFormsByDex.get(member.id);
     if (!wikiEntries || !wikiForms) return false;
@@ -725,6 +783,100 @@ function isFormResolvedByAliases({
   });
 }
 
+/**
+ * Wiki に対応する行がまだ無い pokesleep-tool のレコード（ゲーム未実装のポケモン）を集める。
+ * にとよんツールは Wiki より先に未実装ポケモンを収録することがあるため、これらはエラーにせず、
+ * マスターにも追加せず、Wiki に行が載るまで保留する（載れば Phase 1 の残差一意登録で通常経路に戻る）。
+ *
+ * 保留にするのは次のどちらかに限る:
+ * - 種ごと Wiki に無い（承認削除・既存種消失は excludedDexNos で除外、エイリアス指定済みのキーも除外）
+ * - 種は Wiki にあるが、そのフォームの行もエイリアスも無く、既存フォーム消失（excludedKeys）でもなく、
+ *   かつ Wiki 側に対応しうる行が残っていない（未登録括弧名の行が無い・どの Wiki 行も他のにとよんレコードで消し込まれている）
+ * Wiki 側に未対応の行が残る場合（例: ハロウィン行の重複、通常行しか無いのににとよんは別フォームのみ）は
+ * 対応付けの誤りの可能性があるため保留にせず、従来どおりエラーにする。
+ *
+ * @returns {Map<string, { dexNo: number, entry: any, reason: "species" | "form" }>} キー: `${dexNo}:${formNum}`
+ */
+function collectPendingNitoyonEntries({
+  nitoyonByDex,
+  wikiByDex,
+  wikiFormsByDex,
+  formAliases,
+  excludedDexNos,
+  excludedKeys = new Set(),
+}) {
+  /** @type {Map<string, { dexNo: number, entry: any, reason: "species" | "form" }>} */
+  const pending = new Map();
+  for (const [dexNo, entries] of nitoyonByDex) {
+    if (excludedDexNos.has(dexNo)) continue;
+    const wikiEntries = wikiByDex.get(dexNo);
+    const wikiForms = wikiFormsByDex.get(dexNo);
+    if (!wikiEntries || !wikiForms) {
+      for (const e of entries) {
+        if (e.isUnknownNitoyonForm) continue;
+        const key = `${dexNo}:${e.formNum}`;
+        if (excludedKeys.has(key) || Object.hasOwn(formAliases, key)) continue;
+        pending.set(key, { dexNo, entry: e, reason: "species" });
+      }
+      continue;
+    }
+    if (wikiEntries.some((e) => e.isUnknownForm)) continue;
+
+    /** @type {Map<number, number>} */
+    const claims = new Map();
+    const claim = (form) => claims.set(form, (claims.get(form) ?? 0) + 1);
+    const unresolved = [];
+    for (const e of entries) {
+      if (e.isUnknownNitoyonForm) continue;
+      if (wikiForms.has(e.formNum)) {
+        claim(e.formNum);
+        continue;
+      }
+      const aliasKey = `${dexNo}:${e.formNum}`;
+      if (Object.hasOwn(formAliases, aliasKey)) {
+        // 不正なエイリアスは Phase 2 で ALIAS BAD として報告されるため、ここでは保留にも消し込みにも使わない
+        const aliasErr = validateAliasTarget({
+          dexNo,
+          nitoyonEntry: e,
+          targetForm: formAliases[aliasKey],
+          wikiEntries,
+          wikiForms,
+          formAliases,
+        });
+        if (aliasErr === null) claim(formAliases[aliasKey]);
+        continue;
+      }
+      unresolved.push(e);
+    }
+    if (unresolved.length === 0) continue;
+
+    /** @type {Map<number, number>} */
+    const rowsByForm = new Map();
+    for (const w of wikiEntries) {
+      if (w.form === null) continue;
+      rowsByForm.set(w.form, (rowsByForm.get(w.form) ?? 0) + 1);
+    }
+    const hasUnclaimedWikiRow = [...rowsByForm].some(([form, rows]) => rows > (claims.get(form) ?? 0));
+    if (hasUnclaimedWikiRow) continue;
+
+    for (const e of unresolved) {
+      const key = `${dexNo}:${e.formNum}`;
+      if (excludedKeys.has(key)) continue;
+      pending.set(key, { dexNo, entry: e, reason: "form" });
+    }
+  }
+  return pending;
+}
+
+/**
+ * formMap の英語フォーム名を持つ pokesleep-tool レコードが、すべて Wiki 未収録（保留）かを判定する。
+ */
+function isFormNamePending({ enName, nitoyonByFormEn, approvedRemovedInWiki, pending }) {
+  const members = (nitoyonByFormEn.get(enName) || []).filter((m) => !approvedRemovedInWiki.has(m.id));
+  if (members.length === 0) return false;
+  return members.every((m) => pending.has(`${m.id}:${m.formNum}`));
+}
+
 function isNonEmptyString(v) {
   return typeof v === "string" && v.trim().length > 0;
 }
@@ -740,6 +892,7 @@ function collectGeneratedIndexIssues({
   formAliases,
   parsedGeneratedIndex,
   ingredientsNullSet,
+  pending,
 }) {
   /** @type {string[]} */
   const issues = [];
@@ -884,13 +1037,14 @@ function collectGeneratedIndexIssues({
     });
   }
 
-  // 3. pokemon.json かつ Wiki に存在する全レコードが索引に存在することを確認
+  // 3. pokemon.json かつ Wiki に存在する全レコードが索引に存在することを確認（Wiki 未収録で保留中のレコードは索引に載せない）
   for (const [dexNo, entries] of nitoyonByDex) {
     const wikiForms = wikiFormsByDex.get(dexNo);
     if (!wikiForms || wikiForms.size === 0) continue;
 
     for (const entry of entries) {
       if (entry.isUnknownNitoyonForm) continue;
+      if (pending.has(`${dexNo}:${entry.formNum}`)) continue;
       const idForm = toIdForm(dexNo, entry.formNum);
       if (checkedIdForms.has(String(idForm))) continue;
       const aliasKey = `${dexNo}:${entry.formNum}`;
@@ -941,6 +1095,8 @@ function collectGeneratedIndexIssues({
  *   formAliases?: Record<string, unknown>,
  *   parsedGeneratedIndex?: ReturnType<typeof parseGeneratedNamesIndex> | null,
  *   existingMasterDexNos?: Iterable<number> | null,
+ *   existingMasterIdForms?: Iterable<number> | null,
+ *   existingMasterForms?: Iterable<{ dexNo: number, form: number, formLabelJa?: string | null, profile?: { specialty?: string | null, type?: string | null, ingredients?: { a: string, b: string, c: string | null } | null } | null }> | null,
  *   allowRemovedDexNos?: Iterable<number> | null,
  *   ingredientsNullSet?: Set<string>,
  *   verifyGenerated?: boolean,
@@ -957,6 +1113,8 @@ export function verifyAndFixFormMapping({
   formAliases: initialFormAliases = {},
   parsedGeneratedIndex = null,
   existingMasterDexNos = null,
+  existingMasterIdForms = null,
+  existingMasterForms = null,
   allowRemovedDexNos = null,
   ingredientsNullSet = loadIngredientsNullSet(),
   verifyGenerated = false,
@@ -997,6 +1155,7 @@ export function verifyAndFixFormMapping({
       finalErrors: 1,
       needsRegenerate: false,
       skipped: false,
+      pending: [],
       logs,
     };
   }
@@ -1019,6 +1178,7 @@ export function verifyAndFixFormMapping({
       finalErrors: 1,
       needsRegenerate: false,
       skipped: false,
+      pending: [],
       logs,
     };
   }
@@ -1113,22 +1273,94 @@ export function verifyAndFixFormMapping({
       finalErrors: idBoundsIssues.length,
       needsRegenerate: false,
       skipped: false,
+      pending: [],
       logs,
     };
   }
 
-  // 既存マスターの dexNo 集合（明示指定がなければ parsedGeneratedIndex から導出）
+  // 既存マスターの dexNo 集合・フォーム一覧（明示指定がなければ parsedGeneratedIndex から導出）
   const existingDexSet = new Set();
+  /** @type {Array<{ dexNo: number, form: number, formLabelJa: string | null | undefined, profile: { specialty: string | null, type: string | null, ingredients: { a: string, b: string, c: string | null } | null } | null }>} */
+  const existingForms = [];
+  const seenExistingForms = new Set();
+  const addExistingForm = (dexNo, form, formLabelJa, profile = null) => {
+    const dedupKey = `${dexNo}:${form}:${formLabelJa === undefined ? "<num>" : (formLabelJa ?? "<normal>")}`;
+    if (seenExistingForms.has(dedupKey)) return;
+    seenExistingForms.add(dedupKey);
+    existingForms.push({ dexNo, form, formLabelJa, profile });
+  };
   if (existingMasterDexNos) {
     for (const d of existingMasterDexNos) {
       const n = Number(d);
       if (Number.isSafeInteger(n) && n > 0) existingDexSet.add(n);
     }
+  }
+  if (existingMasterForms) {
+    for (const entry of existingMasterForms) {
+      if (!entry || typeof entry !== "object") continue;
+      const dexNo = Number(entry.dexNo);
+      const form = Number(entry.form);
+      if (!isValidDexNo(dexNo) || !isValidFormNo(form)) continue;
+      const label =
+        typeof entry.formLabelJa === "string"
+          ? normalize(entry.formLabelJa) || null
+          : entry.formLabelJa === null
+            ? null
+            : form === 0
+              ? null
+              : undefined;
+      const rawProfile = entry.profile && typeof entry.profile === "object" ? entry.profile : null;
+      const profile = rawProfile
+        ? {
+            specialty: typeof rawProfile.specialty === "string" ? rawProfile.specialty : null,
+            type: typeof rawProfile.type === "string" ? rawProfile.type : null,
+            ingredients: isValidIngredientsObject(rawProfile.ingredients)
+              ? { a: rawProfile.ingredients.a, b: rawProfile.ingredients.b, c: rawProfile.ingredients.c ?? null }
+              : null,
+          }
+        : null;
+      addExistingForm(dexNo, form, label, profile);
+      if (!existingMasterDexNos) existingDexSet.add(dexNo);
+    }
+  } else if (existingMasterIdForms) {
+    for (const rawIdForm of existingMasterIdForms) {
+      const idForm = Number(rawIdForm);
+      if (!Number.isSafeInteger(idForm) || idForm <= 0) continue;
+      const dexNo = idForm & 0xfff;
+      const form = Math.floor(idForm / 4096);
+      if (isValidDexNo(dexNo) && isValidFormNo(form)) {
+        addExistingForm(dexNo, form, form === 0 ? null : undefined, null);
+        if (!existingMasterDexNos) existingDexSet.add(dexNo);
+      }
+    }
   } else if (parsedGeneratedIndex?.nameJaByIdForm) {
-    for (const k of Object.keys(parsedGeneratedIndex.nameJaByIdForm)) {
+    for (const [k, nameJa] of Object.entries(parsedGeneratedIndex.nameJaByIdForm)) {
       const idForm = Number(k);
-      if (Number.isSafeInteger(idForm) && idForm > 0) {
-        existingDexSet.add(idForm & 0xfff);
+      if (!Number.isSafeInteger(idForm) || idForm <= 0) continue;
+      const dexNo = idForm & 0xfff;
+      const form = Math.floor(idForm / 4096);
+      if (!isValidDexNo(dexNo) || !isValidFormNo(form)) continue;
+      if (!existingMasterDexNos) existingDexSet.add(dexNo);
+      // pokemon-names.ts には form-aliases.json 由来のキーも含まれるため、直接 Wiki フォームだけを抽出
+      const key = `${dexNo}:${form}`;
+      if (!Object.hasOwn(formAliases, key)) {
+        const label =
+          typeof nameJa === "string" && nameJa.trim()
+            ? splitPokemonNameAndForm(nameJa, {}).formLabelJa
+            : form === 0
+              ? null
+              : undefined;
+        const rawSpec = parsedGeneratedIndex.specialtyByIdForm?.[k];
+        const rawType = parsedGeneratedIndex.typeByIdForm?.[k];
+        const rawIng = parsedGeneratedIndex.ingredientsByIdForm?.[k];
+        const profile = {
+          specialty: typeof rawSpec === "string" && VALID_SPECIALTIES.has(rawSpec) ? rawSpec : null,
+          type: typeof rawType === "string" && VALID_TYPES.has(rawType) ? rawType : null,
+          ingredients: isValidIngredientsObject(rawIng)
+            ? { a: rawIng.a, b: rawIng.b, c: rawIng.c ?? null }
+            : null,
+        };
+        addExistingForm(dexNo, form, label, profile);
       }
     }
   }
@@ -1138,18 +1370,125 @@ export function verifyAndFixFormMapping({
   const initialWikiFormsByDex = buildWikiFormsByDex(initialWikiByDex);
   const initialWikiConflicts = collectWikiDuplicateConflicts(initialWikiByDex);
   const initialUnknownWikiForms = collectUnknownWikiFormIssues(initialWikiByDex);
-  const initialStaleAliases = collectStaleAliasIssues(formAliases, initialWikiFormsByDex);
   const formNamesIssues = collectFormNamesIssues(nitoyonFormMap, nitoyonFormNames);
 
   // 明示承認され、かつ実際に Wiki から消えた種集合（フォーム照合対象からも除外する）
   const approvedRemovedInWiki = new Set(
     [...approvedRemovalSet].filter((dexNo) => !initialWikiByDex.has(dexNo)),
   );
+  const initialStaleAliases = collectStaleAliasIssues(formAliases, initialWikiFormsByDex, approvedRemovedInWiki);
 
-  // 既存マスターにあり pokesleep-tool にも残っているのに Wiki から消失した種を検出
+  // 既存マスターにあるのに Wiki から消失した種を検出（pokesleep-tool 側の有無に関わらず承認なき削除を防ぐ）
   const vanishedDexNos = [...existingDexSet]
-    .filter((dexNo) => nitoyonByDex.has(dexNo) && !initialWikiByDex.has(dexNo) && !approvedRemovalSet.has(dexNo))
+    .filter((dexNo) => !initialWikiByDex.has(dexNo) && !approvedRemovalSet.has(dexNo))
     .sort((a, b) => a - b);
+  const vanishedDexSet = new Set(vanishedDexNos);
+
+  // 既存マスターにある個別フォームが Wiki から消失したケースを検出
+  // formLabelJa が分かる場合はラベル一致で残存判定するため、フォーム番号の付け替え・再利用で誤検知しない。
+  /** @type {Array<{ dexNo: number, form: number, formLabelJa: string | null | undefined, name: string }>} */
+  const vanishedForms = [];
+  /** @type {Set<string>} */
+  const vanishedFormKeySet = new Set();
+  for (const ef of existingForms) {
+    const { dexNo, form, formLabelJa } = ef;
+    if (vanishedDexSet.has(dexNo) || approvedRemovalSet.has(dexNo)) continue;
+    const wikiEntries = initialWikiByDex.get(dexNo) || [];
+    const stillInWiki =
+      formLabelJa !== undefined
+        ? wikiEntries.some((w) => w.formLabelJa === formLabelJa)
+        : Boolean(initialWikiFormsByDex.get(dexNo)?.has(form));
+    if (stillInWiki) continue;
+
+    // 既存エイリアスからの直接行移行（例: ドオー #980 が「ドオー(form=0)」+ alias "980:4":0 から
+    // 「ドオー(パルデア)(form=4)」へ移行し旧エイリアスを削除した場合）を消失と誤判定しない。
+    // Phase 2 の厳密 1 対 1 規則の対称として、旧マスター・Wiki・pokesleep-tool のいずれも 1 件ずつで、
+    // pokesleep-tool 側に form=0 が無く、新しい直接行が旧マスター通常行とタイプ・とくい・食材すべて
+    // 一致する場合に限り、通常行プレースホルダからの移行とみなす（例: ガーディ Fire → ヒスイ Rock は拒否）。
+    if (form === 0 && formLabelJa === null) {
+      const nitoyonEntriesForDex = nitoyonByDex.get(dexNo) || [];
+      const existingFormNumsForDex = new Set(existingForms.filter((x) => x.dexNo === dexNo).map((x) => x.form));
+      const hasUnknownWikiRow = wikiEntries.some((w) => w.isUnknownForm);
+      if (
+        !hasUnknownWikiRow &&
+        existingFormNumsForDex.size === 1 &&
+        nitoyonEntriesForDex.length === 1 &&
+        wikiEntries.length === 1
+      ) {
+        const ne = nitoyonEntriesForDex[0];
+        const targetWiki = wikiEntries[0];
+        const sameFormAndNotNormal =
+          !ne.isUnknownNitoyonForm &&
+          ne.formNum !== 0 &&
+          targetWiki.form === ne.formNum &&
+          !existingFormNumsForDex.has(ne.formNum);
+        const matchesNitoyon =
+          (!ne.profile.type || !targetWiki.profile.type || ne.profile.type === targetWiki.profile.type) &&
+          (!ne.profile.specialty || !targetWiki.profile.specialty || ne.profile.specialty === targetWiki.profile.specialty) &&
+          (!ne.profile.ingredients || !targetWiki.profile.ingredients || sameIngredients(ne.profile.ingredients, targetWiki.profile.ingredients));
+        const oldProfile = ef.profile;
+        const matchesOldMaster =
+          !oldProfile ||
+          ((!oldProfile.type || !targetWiki.profile.type || oldProfile.type === targetWiki.profile.type) &&
+            (!oldProfile.specialty || !targetWiki.profile.specialty || oldProfile.specialty === targetWiki.profile.specialty) &&
+            (!oldProfile.ingredients || !targetWiki.profile.ingredients || sameIngredients(oldProfile.ingredients, targetWiki.profile.ingredients)));
+        if (sameFormAndNotNormal && matchesNitoyon && matchesOldMaster) continue;
+      }
+    }
+
+    // 消失したフォームが保留扱いへ落ちないよう、pokesleep-tool 側の対応フォーム番号も除外集合へ入れる
+    const candidateFormNums = new Set();
+    if (formLabelJa === null) {
+      candidateFormNums.add(0);
+    } else if (typeof formLabelJa === "string") {
+      if (Object.hasOwn(initialFormJaToNumber, formLabelJa)) {
+        candidateFormNums.add(initialFormJaToNumber[formLabelJa]);
+      }
+      const en = initialFormLabelJaToEn[formLabelJa];
+      if (en && Object.hasOwn(nitoyonFormMap, en)) {
+        candidateFormNums.add(nitoyonFormMap[en]);
+      }
+    } else {
+      candidateFormNums.add(form);
+      for (const [ja, oldNum] of Object.entries(initialFormJaToNumber)) {
+        if (oldNum !== form) continue;
+        const en = initialFormLabelJaToEn[ja];
+        if (en && Object.hasOwn(nitoyonFormMap, en)) {
+          candidateFormNums.add(nitoyonFormMap[en]);
+        }
+      }
+    }
+    const matchedNitoyon = (nitoyonByDex.get(dexNo) || []).find(
+      (e) => !e.isUnknownNitoyonForm && candidateFormNums.has(e.formNum),
+    );
+    const labelName =
+      matchedNitoyon?.name ??
+      (typeof formLabelJa === "string" ? formLabelJa : formLabelJa === null ? "通常フォーム" : `form=${form}`);
+    vanishedForms.push({
+      dexNo,
+      form,
+      formLabelJa,
+      name: labelName,
+    });
+    for (const num of candidateFormNums) {
+      vanishedFormKeySet.add(`${dexNo}:${num}`);
+    }
+  }
+  vanishedForms.sort((a, b) => a.dexNo - b.dexNo || a.form - b.form);
+
+  // Wiki 未収録（ゲーム未実装）で保留するレコードの判定から除く種・フォーム:
+  // 承認削除で Wiki から消えた種と、既存マスターにあるのに Wiki から消失した種／フォーム（後者はエラーとして別途報告）
+  const pendingExcludedDexNos = new Set([...approvedRemovedInWiki, ...vanishedDexNos]);
+  const collectPending = (wikiByDexArg, wikiFormsByDexArg) =>
+    collectPendingNitoyonEntries({
+      nitoyonByDex,
+      wikiByDex: wikiByDexArg,
+      wikiFormsByDex: wikiFormsByDexArg,
+      formAliases,
+      excludedDexNos: pendingExcludedDexNos,
+      excludedKeys: vanishedFormKeySet,
+    });
+  const initialPending = collectPending(initialWikiByDex, initialWikiFormsByDex);
 
   // 生成済み索引（pokemon-names.ts）との差分を確認（早期リターン対象から外して毎回確認）
   const initialGeneratedIssues = parsedGeneratedIndex || verifyGenerated
@@ -1160,17 +1499,20 @@ export function verifyAndFixFormMapping({
         formAliases,
         parsedGeneratedIndex,
         ingredientsNullSet,
+        pending: initialPending,
       })
     : [];
 
   // Pre-check
   function checkNeedsWork() {
+    if (initialPending.size > 0) return true;
     if (unknownNitoyonForms.size > 0) return true;
     if (initialWikiConflicts.length > 0) return true;
     if (initialUnknownWikiForms.length > 0) return true;
     if (initialStaleAliases.length > 0) return true;
     if (formNamesIssues.length > 0) return true;
     if (vanishedDexNos.length > 0) return true;
+    if (vanishedForms.length > 0) return true;
     if (initialGeneratedIssues.length > 0) return true;
 
     const enToJa0 = buildEnToJaMap(formLabelJaToEn);
@@ -1185,6 +1527,7 @@ export function verifyAndFixFormMapping({
           wikiFormsByDex: initialWikiFormsByDex,
           formAliases,
           approvedRemovedInWiki,
+          pending: initialPending,
         })
       ) {
         continue;
@@ -1217,7 +1560,7 @@ export function verifyAndFixFormMapping({
   }
 
   if (!checkNeedsWork()) {
-    log("[SUMMARY] fixes=0 unfixable=0 errors=0 needs_regenerate=false skipped=true");
+    log("[SUMMARY] fixes=0 unfixable=0 errors=0 needs_regenerate=false skipped=true pending=0");
     return {
       formJaToNumber,
       formLabelJaToEn,
@@ -1227,6 +1570,7 @@ export function verifyAndFixFormMapping({
       finalErrors: 0,
       needsRegenerate: false,
       skipped: true,
+      pending: [],
       logs,
     };
   }
@@ -1246,7 +1590,8 @@ export function verifyAndFixFormMapping({
     unknownNitoyonForms.size > 0 ||
     formNamesIssues.length > 0 ||
     initialWikiConflicts.length > 0 ||
-    vanishedDexNos.length > 0
+    vanishedDexNos.length > 0 ||
+    vanishedForms.length > 0
   ) {
     log("--- Phase 0: 入力データ整合チェック ---");
     for (const [formStr, refs] of unknownNitoyonForms) {
@@ -1266,7 +1611,13 @@ export function verifyAndFixFormMapping({
     }
     for (const dexNo of vanishedDexNos) {
       const names = (nitoyonByDex.get(dexNo) || []).map((e) => e.name).slice(0, 2).join(", ");
-      const msg = `既存種 #${dexNo} (${names}) が Wiki スナップショットから消失していますが pokesleep-tool には残っています（意図的な削除なら --allow-removed-dex または _approvedRemovals で明示承認してください）`;
+      const nameNote = names ? ` (${names})` : "";
+      const msg = `既存種 #${dexNo}${nameNote} が Wiki スナップショットから消失しています（意図的な削除なら --allow-removed-dex または _approvedRemovals で明示承認してください）`;
+      unfixable.push({ message: msg });
+      log(`  [UNFIXABLE] ${msg}`);
+    }
+    for (const vf of vanishedForms) {
+      const msg = `既存フォーム #${vf.dexNo} form=${vf.form} (${vf.name}) が Wiki スナップショットから消失しています（意図的な削除なら --allow-removed-dex または _approvedRemovals で明示承認してください）`;
       unfixable.push({ message: msg });
       log(`  [UNFIXABLE] ${msg}`);
     }
@@ -1301,6 +1652,8 @@ export function verifyAndFixFormMapping({
 
   const wikiByDexAfterNumFix = buildWikiByDex(wikiItems, formJaToNumber);
   const wikiFormsAfterNumFix = buildWikiFormsByDex(wikiByDexAfterNumFix);
+  const phase1Pending = collectPending(wikiByDexAfterNumFix, wikiFormsAfterNumFix);
+  let phase1PendingCount = 0;
 
   // 既知の対応（直接一致・有効な alias）を先に消し込み、残差が一意に決まる候補と種ごとの衝突を集める
   /** @type {Map<string, Set<string>>} */
@@ -1356,10 +1709,12 @@ export function verifyAndFixFormMapping({
       unresolvedNitoyon.push(ne);
     }
 
-    if (unresolvedNitoyon.length === 0) continue;
+    // Wiki 未収録で保留するレコードは、ラベル候補探しの対象にしない（他種の候補を曖昧にしないため）
+    const unresolvedReleased = unresolvedNitoyon.filter((ne) => !phase1Pending.has(`${dexNo}:${ne.formNum}`));
+    if (unresolvedReleased.length === 0) continue;
 
     const remainingWiki = remainingWikiFormed.filter((w) => !w.consumed);
-    const unresolvedEnNames = [...new Set(unresolvedNitoyon.map((e) => e.form))];
+    const unresolvedEnNames = [...new Set(unresolvedReleased.map((e) => e.form))];
     const remainingWikiLabels = [...new Set(remainingWiki.map((w) => w.formLabelJa))];
 
     if (unresolvedEnNames.length === 1 && remainingWikiLabels.length === 1) {
@@ -1404,8 +1759,13 @@ export function verifyAndFixFormMapping({
         wikiFormsByDex: wikiFormsAfterNumFix,
         formAliases,
         approvedRemovedInWiki,
+        pending: phase1Pending,
       })
     ) {
+      if (isFormNamePending({ enName, nitoyonByFormEn, approvedRemovedInWiki, pending: phase1Pending })) {
+        phase1PendingCount++;
+        log(`  [PENDING] "${enName}" (=${nitoyonNum}): 対象がすべて Wiki 未収録のため対応表への登録を保留します`);
+      }
       continue;
     }
 
@@ -1462,7 +1822,7 @@ export function verifyAndFixFormMapping({
     phase1Changed = true;
   }
 
-  if (!phase1Changed && unfixable.length === 0) {
+  if (!phase1Changed && unfixable.length === 0 && phase1PendingCount === 0) {
     log("  → すべて登録済み");
   }
   log();
@@ -1477,14 +1837,20 @@ export function verifyAndFixFormMapping({
 
   const wikiByDex = buildWikiByDex(wikiItems, formJaToNumber);
   const wikiFormsByDex = buildWikiFormsByDex(wikiByDex);
+  const pending = collectPending(wikiByDex, wikiFormsByDex);
+  for (const p of pending.values()) {
+    const formNote = p.entry.form ? ` form="${p.entry.form}"(=${p.entry.formNum})` : "";
+    const why = p.reason === "species" ? "種が Wiki に未収録" : "Wiki に対応するフォーム行が未収録";
+    log(`  [PENDING] #${p.dexNo} ${p.entry.name}${formNote}: ${why}のため未実装として保留します（マスターには追加しません）`);
+  }
   const remainingUnknownWikiForms = collectUnknownWikiFormIssues(wikiByDex);
   for (const msg of remainingUnknownWikiForms) {
     unfixable.push({ message: msg });
     log(`  [UNFIXABLE] ${msg}`);
   }
 
-  // 直接行が存在するのに残っている旧エイリアス・孤立メタデータを報告
-  const staleAliasIssues = collectStaleAliasIssues(formAliases, wikiFormsByDex);
+  // 直接行が存在するのに残っている旧エイリアス・参照先種が無い無効エイリアス・孤立メタデータを報告
+  const staleAliasIssues = collectStaleAliasIssues(formAliases, wikiFormsByDex, approvedRemovedInWiki);
   for (const msg of staleAliasIssues) {
     unfixable.push({ message: msg });
     log(`  [ALIAS BAD] ${msg}`);
@@ -1510,6 +1876,7 @@ export function verifyAndFixFormMapping({
       if (wikiForms.has(ne.formNum)) continue;
 
       const aliasKey = `${dexNo}:${ne.formNum}`;
+      if (pending.has(aliasKey)) continue;
       if (Object.hasOwn(formAliases, aliasKey)) {
         const aliasErr = validateAliasTarget({
           dexNo,
@@ -1578,6 +1945,10 @@ export function verifyAndFixFormMapping({
     log(`  [ERROR] 既存種 #${dexNo} が Wiki スナップショットから消失しています`);
     finalErrors++;
   }
+  for (const vf of vanishedForms) {
+    log(`  [ERROR] 既存フォーム #${vf.dexNo} form=${vf.form} が Wiki スナップショットから消失しています`);
+    finalErrors++;
+  }
   for (const msg of staleAliasIssues) {
     log(`  [ERROR] ${msg}`);
     finalErrors++;
@@ -1605,6 +1976,7 @@ export function verifyAndFixFormMapping({
       wikiFormsByDex,
       formAliases,
       approvedRemovedInWiki,
+      pending,
     });
     if (!directOk && !aliasOk) {
       log(`  [ERROR] "${enName}" (=${nitoyonNum}) がマッピングテーブルおよび form-aliases.json で解決できない`);
@@ -1630,6 +2002,7 @@ export function verifyAndFixFormMapping({
       formAliases,
       parsedGeneratedIndex,
       ingredientsNullSet,
+      pending,
     });
     if (generatedIssues.length > 0) {
       needsRegenerate = true;
@@ -1661,6 +2034,17 @@ export function verifyAndFixFormMapping({
     finalErrors === 0 &&
     !needsRegenerate &&
     formNamesIssues.length === 0;
+  const pendingList = [...pending.values()].map((p) => ({
+    dexNo: p.dexNo,
+    name: p.entry.name,
+    form: p.entry.form,
+    formNum: p.entry.formNum,
+    reason: p.reason,
+  }));
+  if (skipped) {
+    // 保留（Wiki 未収録）だけのときも CI が件数を読めるよう、早期リターンと同じ形式で SUMMARY を出す
+    log(`[SUMMARY] fixes=0 unfixable=0 errors=0 needs_regenerate=false skipped=true pending=${pendingList.length}`);
+  }
   return {
     formJaToNumber,
     formLabelJaToEn,
@@ -1670,6 +2054,7 @@ export function verifyAndFixFormMapping({
     finalErrors,
     needsRegenerate,
     skipped,
+    pending: pendingList,
     logs,
   };
 }
@@ -1811,12 +2196,14 @@ function main() {
     }
 
     let existingMasterDexNos = null;
+    let existingMasterForms = null;
     if (fs.existsSync(pokemonMasterTsPath)) {
       try {
-        existingMasterDexNos = extractExistingDexNosFromMasterTs(
+        existingMasterForms = extractExistingFormsFromMasterTs(
           fs.readFileSync(pokemonMasterTsPath, "utf8"),
           pokemonMasterTsPath,
         );
+        existingMasterDexNos = new Set(existingMasterForms.map((e) => e.dexNo));
       } catch (err) {
         console.error(
           `[ERROR] 基準マスター (${pokemonMasterTsPath}) を読み込めないため既存種消失検査を実行できません: ${err instanceof Error ? err.message : String(err)}`,
@@ -1837,6 +2224,7 @@ function main() {
       formAliases,
       parsedGeneratedIndex,
       existingMasterDexNos,
+      existingMasterForms,
       allowRemovedDexNos: args.allowRemovedDex,
       verifyGenerated: args.verifyGenerated,
     });
@@ -1867,6 +2255,7 @@ function main() {
     console.log(`  修正不可:   ${result.unfixable.length} 件`);
     console.log(`  検証エラー: ${result.finalErrors} 件`);
     console.log(`  再生成必要: ${result.needsRegenerate ? "はい" : "いいえ"}`);
+    console.log(`  保留(Wiki未収録): ${result.pending.length} 件`);
 
     if (result.fixes.length > 0) {
       console.log("\n[AUTO-FIX 一覧]");
@@ -1882,7 +2271,7 @@ function main() {
     }
 
     console.log(
-      `\n[SUMMARY] fixes=${result.fixes.length} unfixable=${result.unfixable.length} errors=${result.finalErrors} needs_regenerate=${result.needsRegenerate}`,
+      `\n[SUMMARY] fixes=${result.fixes.length} unfixable=${result.unfixable.length} errors=${result.finalErrors} needs_regenerate=${result.needsRegenerate} pending=${result.pending.length}`,
     );
 
     if (result.unfixable.length > 0 || result.finalErrors > 0) {

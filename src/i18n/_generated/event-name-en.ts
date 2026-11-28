@@ -41,6 +41,7 @@ export const eventNameJaToEnByPeriod: Record<string, string> = {
   "ゆめのかけらGETウィーク@2026-11-23": "Dream Shard Week Vol. 3",
   "連発！スキルウィーク vol.2@2025-08-11": "Super Skill Week Part 2",
   "連発！スキルウィーク vol.3@2026-01-19": "Super Skill Week Part 3",
+  "連発！スキルウィーク vol.4@2026-12-07": "Super Skill Week Part 4",
   "連発！スキルウィーク@2025-01-20": "Super Skill Week",
 };
 
@@ -69,4 +70,5 @@ export const eventNameJaToEn: Record<string, string> = {
   "連発！スキルウィーク": "Super Skill Week",
   "連発！スキルウィーク vol.2": "Super Skill Week Part 2",
   "連発！スキルウィーク vol.3": "Super Skill Week Part 3",
+  "連発！スキルウィーク vol.4": "Super Skill Week Part 4",
 };

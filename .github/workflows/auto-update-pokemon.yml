@@ -101,12 +101,14 @@ jobs:
           ERRORS=$(printf '%s\n' "$SUMMARY_LINE" | grep -oP '(?<=errors=)\d+' || echo "0")
           NEEDS_REGENERATE=$(printf '%s\n' "$SUMMARY_LINE" | grep -q 'needs_regenerate=true' && echo "true" || echo "false")
           SKIPPED=$(printf '%s\n' "$SUMMARY_LINE" | grep -q 'skipped=true' && echo "true" || echo "false")
+          PENDING=$(printf '%s\n' "$SUMMARY_LINE" | grep -oP '(?<=pending=)\d+' || echo "0")
 
           echo "form_fixes=$FIXES" >> "$GITHUB_OUTPUT"
           echo "form_unfixable=$UNFIXABLE" >> "$GITHUB_OUTPUT"
           echo "form_validation_errors=$ERRORS" >> "$GITHUB_OUTPUT"
           echo "needs_regenerate=$NEEDS_REGENERATE" >> "$GITHUB_OUTPUT"
           echo "form_skipped=$SKIPPED" >> "$GITHUB_OUTPUT"
+          echo "form_pending=$PENDING" >> "$GITHUB_OUTPUT"
 
           if [ "$UNFIXABLE" != "0" ] || [ "$ERRORS" != "0" ] || [ "$VERIFY_EXIT" -ne 0 ]; then
             echo "❌ 自動修正できないフォーム番号の不整合または検証エラーがあるため中断します（PRは作成しません）。"
@@ -114,8 +116,13 @@ jobs:
             exit 1
           fi
 
-          # PRセクションを動的構築（スキップ時は空）
-          if [ "$SKIPPED" = "true" ]; then
+          # にとよんツールにあって Wiki に無い = ゲーム未実装。エラーにせず、マスターにも入れず Wiki 反映を待つ
+          if [ "$PENDING" != "0" ]; then
+            echo "::notice title=Wiki未収録のポケモンを保留::${PENDING} 件（にとよんツールのみに存在）。Wiki に載るまでマスターには追加しません。"
+          fi
+
+          # PRセクションを動的構築（突合が不要で保留も無いときは空）
+          if [ "$SKIPPED" = "true" ] && [ "$PENDING" = "0" ]; then
             echo 'form_pr_section=' >> "$GITHUB_OUTPUT"
           else
             echo 'form_pr_section<<FORMSECTION' >> "$GITHUB_OUTPUT"
@@ -125,7 +132,10 @@ jobs:
             else
               echo '✅ フォーム番号突合OK（修正なし）' >> "$GITHUB_OUTPUT"
             fi
-            DIFF_LINES=$(printf '%s\n' "$VERIFY_OUTPUT" | grep -E '^\s*\[(AUTO-FIX|UNFIXABLE|ERROR|ALIAS BAD)\]' | head -30 || true)
+            if [ "$PENDING" != "0" ]; then
+              echo "⏸️ Wiki 未収録（未実装）のため保留: ${PENDING} 件" >> "$GITHUB_OUTPUT"
+            fi
+            DIFF_LINES=$(printf '%s\n' "$VERIFY_OUTPUT" | grep -E '^\s*\[(AUTO-FIX|UNFIXABLE|ERROR|ALIAS BAD|PENDING)\]' | head -30 || true)
             if [ -n "$DIFF_LINES" ]; then
               echo '```' >> "$GITHUB_OUTPUT"
               echo "$DIFF_LINES" >> "$GITHUB_OUTPUT"
