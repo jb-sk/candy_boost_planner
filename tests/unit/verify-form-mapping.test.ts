@@ -713,6 +713,382 @@ describe("verify-form-mapping", () => {
     expect(clodsireResult.finalErrors).toBe(0);
   });
 
+  it("にとよんにあって Wiki に無いポケモン（未実装）はエラーにせず保留し、Wiki に載ったら対応表へ登録する", () => {
+    const growlitheList = [
+      { id: 58, name: "Growlithe", specialty: "Skills", ing1: { name: "herb" }, ing2: { name: "sausage" }, ing3: { name: "milk" } },
+      { id: 58, name: "Growlithe (Hisui)", form: "Hisui", specialty: "Skills" },
+    ];
+    const growlitheWiki = {
+      dexNo: 58,
+      nameJa: "ガーディ",
+      specialtyJa: "スキル",
+      berryJa: ["ヒメリのみ"],
+      ingAJa: ["げきからハーブ"],
+      ingBJa: ["マメミート"],
+      ingCJa: ["モーモーミルク"],
+    };
+    const fullIndex = parseGeneratedNamesIndex(
+      fs.readFileSync(fileURLToPath(new URL("src/domain/pokesleep/pokemon-names.ts", ROOT)), "utf8"),
+    );
+    const pick58 = <T,>(obj: Record<string, T> | null) => (obj && Object.hasOwn(obj, "58") ? { "58": obj["58"]! } : {});
+    const index58 = {
+      nameJaByIdForm: pick58(fullIndex.nameJaByIdForm),
+      ingredientsByIdForm: pick58(fullIndex.ingredientsByIdForm),
+      specialtyByIdForm: pick58(fullIndex.specialtyByIdForm),
+      typeByIdForm: pick58(fullIndex.typeByIdForm),
+    };
+
+    // フォーム行だけ Wiki に無い: 保留。対応表・エイリアスは触らず、索引に Hisui が無くても生成後検証を通す
+    for (const verifyGenerated of [false, true]) {
+      const formPending = verifyAndFixFormMapping({
+        pokemonList: growlitheList,
+        nitoyonFormMap: { Hisui: 13 },
+        wikiItems: [growlitheWiki],
+        formJaToNumber: {},
+        formLabelJaToEn: {},
+        formAliases: {},
+        parsedGeneratedIndex: index58,
+        verifyGenerated,
+      });
+      expect(formPending.unfixable).toEqual([]);
+      expect(formPending.finalErrors).toBe(0);
+      expect(formPending.fixes).toEqual([]);
+      expect(formPending.needsRegenerate).toBe(false);
+      expect(formPending.formAliases["58:13"]).toBeUndefined();
+      expect(formPending.pending).toEqual([
+        { dexNo: 58, name: "Growlithe (Hisui)", form: "Hisui", formNum: 13, reason: "form" },
+      ]);
+      expect(formPending.logs).toContain(
+        "[SUMMARY] fixes=0 unfixable=0 errors=0 needs_regenerate=false skipped=true pending=1",
+      );
+    }
+
+    // 種ごと Wiki に無い: 保留（エラーにしない）
+    const speciesPending = verifyAndFixFormMapping({
+      pokemonList: [...growlitheList, ...samplePokemonList.filter((p) => p.id === 980)],
+      nitoyonFormMap: { Hisui: 13, Paldea: 4 },
+      wikiItems: sampleWikiItems.filter((w) => w.dexNo === 980),
+      formJaToNumber: { パルデア: 4 },
+      formLabelJaToEn: { パルデア: "Paldea" },
+      formAliases: { "980:4": 0 },
+    });
+    expect(speciesPending.unfixable).toEqual([]);
+    expect(speciesPending.finalErrors).toBe(0);
+    expect(speciesPending.pending.map((p) => [p.dexNo, p.formNum, p.reason])).toEqual([
+      [58, 0, "species"],
+      [58, 13, "species"],
+    ]);
+
+    // Wiki にフォーム行が載ったら保留を解除し、Phase 1 の残差一意登録で対応表へ追加する
+    const released = verifyAndFixFormMapping({
+      pokemonList: growlitheList,
+      nitoyonFormMap: { Hisui: 13 },
+      wikiItems: [growlitheWiki, { ...growlitheWiki, nameJa: "ガーディ(ヒスイ)", berryJa: ["オボンのみ"] }],
+      formJaToNumber: {},
+      formLabelJaToEn: {},
+      formAliases: {},
+    });
+    expect(released.pending).toEqual([]);
+    expect(released.formJaToNumber["ヒスイ"]).toBe(13);
+    expect(released.formLabelJaToEn["ヒスイ"]).toBe("Hisui");
+    expect(released.unfixable).toEqual([]);
+    expect(released.finalErrors).toBe(0);
+  });
+
+  it("既存フォームの Wiki 行欠落を保留にせずエラーにし、混在フォームの保留と種なし無効エイリアスも正しく判定する", () => {
+    // 1. 既存マスターに存在するロコン(アローラ) (#37, form=3) が Wiki から欠落した場合、保留にせずエラー停止する
+    const vulpixList = [
+      { id: 37, name: "Vulpix", specialty: "Berries", ing1: { name: "herb" }, ing2: { name: "corn" }, ing3: { name: "soybean" } },
+      { id: 37, name: "Vulpix (Alola)", form: "Alola", specialty: "Berries", ing1: { name: "soybean" }, ing2: { name: "corn" }, ing3: { name: "potato" } },
+    ];
+    const vulpixNormalWiki = {
+      dexNo: 37,
+      nameJa: "ロコン",
+      specialtyJa: "きのみ",
+      berryJa: ["ヒメリのみ"],
+      ingAJa: ["げきからハーブ"],
+      ingBJa: ["ワカクサコーン"],
+      ingCJa: ["ワカクサ大豆"],
+    };
+    const fullIndex = parseGeneratedNamesIndex(
+      fs.readFileSync(fileURLToPath(new URL("src/domain/pokesleep/pokemon-names.ts", ROOT)), "utf8"),
+    );
+    const pickKeys = <T,>(obj: Record<string, T> | null, keys: string[]) => {
+      const out: Record<string, T> = {};
+      if (!obj) return out;
+      for (const k of keys) {
+        if (Object.hasOwn(obj, k)) out[k] = obj[k]!;
+      }
+      return out;
+    };
+    const vulpixNormalOnlyIndex = {
+      nameJaByIdForm: pickKeys(fullIndex.nameJaByIdForm, ["37"]),
+      ingredientsByIdForm: pickKeys(fullIndex.ingredientsByIdForm, ["37"]),
+      specialtyByIdForm: pickKeys(fullIndex.specialtyByIdForm, ["37"]),
+      typeByIdForm: pickKeys(fullIndex.typeByIdForm, ["37"]),
+    };
+    const vulpixBothIndex = {
+      nameJaByIdForm: pickKeys(fullIndex.nameJaByIdForm, ["37", String(37 + 3 * 4096)]),
+      ingredientsByIdForm: pickKeys(fullIndex.ingredientsByIdForm, ["37", String(37 + 3 * 4096)]),
+      specialtyByIdForm: pickKeys(fullIndex.specialtyByIdForm, ["37", String(37 + 3 * 4096)]),
+      typeByIdForm: pickKeys(fullIndex.typeByIdForm, ["37", String(37 + 3 * 4096)]),
+    };
+
+    // existingMasterIdForms を渡す経路（事前検証・生成後検証ともアローラ欠落で停止）
+    for (const verifyGenerated of [false, true]) {
+      const vanishedAlola = verifyAndFixFormMapping({
+        pokemonList: vulpixList,
+        nitoyonFormMap: { Alola: 3 },
+        wikiItems: [vulpixNormalWiki],
+        formJaToNumber: { アローラ: 3 },
+        formLabelJaToEn: { アローラ: "Alola" },
+        formAliases: {},
+        existingMasterDexNos: [37],
+        existingMasterIdForms: [37, 37 + 3 * 4096],
+        parsedGeneratedIndex: verifyGenerated ? vulpixNormalOnlyIndex : vulpixBothIndex,
+        verifyGenerated,
+      });
+      expect(vanishedAlola.pending).toEqual([]);
+      expect(vanishedAlola.unfixable.some((u) => u.message.includes("既存フォーム #37 form=3"))).toBe(true);
+      expect(vanishedAlola.finalErrors).toBeGreaterThan(0);
+    }
+
+    // existingMasterIdForms 未指定でも parsedGeneratedIndex から既存フォーム消失を検知する
+    const vanishedViaIndex = verifyAndFixFormMapping({
+      pokemonList: vulpixList,
+      nitoyonFormMap: { Alola: 3 },
+      wikiItems: [vulpixNormalWiki],
+      formJaToNumber: { アローラ: 3 },
+      formLabelJaToEn: { アローラ: "Alola" },
+      formAliases: {},
+      parsedGeneratedIndex: vulpixBothIndex,
+      verifyGenerated: false,
+    });
+    expect(vanishedViaIndex.pending).toEqual([]);
+    expect(vanishedViaIndex.unfixable.some((u) => u.message.includes("既存フォーム #37 form=3"))).toBe(true);
+    expect(vanishedViaIndex.finalErrors).toBeGreaterThan(0);
+
+    // 2. 解決済みエイリアスと保留が同じ英語フォーム名 (Halloween2) に混在してもエラーにならない
+    const mixedHalloween2 = verifyAndFixFormMapping({
+      pokemonList: [
+        ...samplePokemonList,
+        { id: 37, name: "Vulpix", specialty: "Berries" },
+        { id: 37, name: "Vulpix (Halloween2)", form: "Halloween2", specialty: "Berries" },
+      ],
+      nitoyonFormMap: baseNitoyonFormMap,
+      wikiItems: [...sampleWikiItems, vulpixNormalWiki],
+      formJaToNumber: baseFormJaToNumber,
+      formLabelJaToEn: baseFormLabelJaToEn,
+      formAliases: validAliases,
+    });
+    expect(mixedHalloween2.unfixable).toEqual([]);
+    expect(mixedHalloween2.finalErrors).toBe(0);
+    expect(mixedHalloween2.pending).toEqual([
+      { dexNo: 37, name: "Vulpix (Halloween2)", form: "Halloween2", formNum: 12, reason: "form" },
+    ]);
+
+    // 3. 種ごと Wiki 未収録のレコードに無効なエイリアスがある場合は保留せずエラーにする
+    const invalidAliasNoSpecies = verifyAndFixFormMapping({
+      pokemonList: [
+        { id: 58, name: "Growlithe (Hisui)", form: "Hisui", specialty: "Skills" },
+        ...samplePokemonList.filter((p) => p.id === 980),
+      ],
+      nitoyonFormMap: { Hisui: 13, Paldea: 4 },
+      wikiItems: sampleWikiItems.filter((w) => w.dexNo === 980),
+      formJaToNumber: { パルデア: 4 },
+      formLabelJaToEn: { パルデア: "Paldea" },
+      formAliases: { "980:4": 0, "58:13": 0 },
+    });
+    expect(invalidAliasNoSpecies.pending).toEqual([]);
+    expect(invalidAliasNoSpecies.unfixable.some((u) => u.message.includes('alias "58:13":0'))).toBe(true);
+    expect(invalidAliasNoSpecies.finalErrors).toBeGreaterThan(0);
+
+    // 4. フォーム番号の付け替え・再利用 (Holiday: 2→14, Low Key: 6→2) 後、旧マスター + 更新後対応表での
+    //    生成後検証 (--verify-generated) がホリデー行を消失と誤判定しない
+    const reusedAliases = {
+      _normalFallbackReasons: { "25:2": "Pikachu (Low Key) は Wiki に別行なし" },
+      _ingredientOverrides: { "25:2": { a: "apple", b: "cacao", c: "honey" } },
+      "980:4": 0,
+      "25:2": 0,
+      "25:12": 1,
+      "133:12": 1,
+    };
+    const reusedFormJaToNumber = { ...baseFormJaToNumber, ホリデー: 14, ロー: 2 };
+    const reusedNitoyonFormMap = { ...baseNitoyonFormMap, Holiday: 14, "Low Key": 2 };
+    const oldBaselineMasterForms = [
+      { dexNo: 25, form: 0, formLabelJa: null },
+      { dexNo: 25, form: 1, formLabelJa: "ハロウィン" },
+      { dexNo: 25, form: 2, formLabelJa: "ホリデー" },
+      { dexNo: 133, form: 0, formLabelJa: null },
+      { dexNo: 133, form: 1, formLabelJa: "ハロウィン" },
+      { dexNo: 133, form: 2, formLabelJa: "ホリデー" },
+      { dexNo: 980, form: 0, formLabelJa: null },
+    ];
+    const cleanSample = pickSampleGeneratedIndex(
+      fs.readFileSync(fileURLToPath(new URL("src/domain/pokesleep/pokemon-names.ts", ROOT)), "utf8"),
+    );
+    const remapIndex = <T,>(src: Record<string, T>) => {
+      const out: Record<string, T> = {};
+      for (const [k, v] of Object.entries(src)) {
+        if (k === String(25 + 2 * 4096)) out[String(25 + 14 * 4096)] = v;
+        else if (k === String(25 + 6 * 4096)) out[String(25 + 2 * 4096)] = v;
+        else if (k === String(133 + 2 * 4096)) out[String(133 + 14 * 4096)] = v;
+        else out[k] = v;
+      }
+      return out;
+    };
+    const remappedIndex = {
+      nameJaByIdForm: remapIndex(cleanSample.nameJaByIdForm),
+      ingredientsByIdForm: remapIndex(cleanSample.ingredientsByIdForm),
+      specialtyByIdForm: remapIndex(cleanSample.specialtyByIdForm),
+      typeByIdForm: remapIndex(cleanSample.typeByIdForm),
+    };
+    const reusedPostVerify = verifyAndFixFormMapping({
+      pokemonList: samplePokemonList,
+      nitoyonFormMap: reusedNitoyonFormMap,
+      wikiItems: sampleWikiItems,
+      formJaToNumber: reusedFormJaToNumber,
+      formLabelJaToEn: baseFormLabelJaToEn,
+      formAliases: reusedAliases,
+      existingMasterDexNos: [25, 133, 980],
+      existingMasterForms: oldBaselineMasterForms,
+      parsedGeneratedIndex: remappedIndex,
+      verifyGenerated: true,
+    });
+    expect(reusedPostVerify.unfixable).toEqual([]);
+    expect(reusedPostVerify.finalErrors).toBe(0);
+
+    // 5. 既存種・既存フォームが Wiki と pokemon.json の両方から欠落した場合も、承認なしならエラー停止する
+    const vanishedBothSources = verifyAndFixFormMapping({
+      pokemonList: samplePokemonList,
+      nitoyonFormMap: baseNitoyonFormMap,
+      wikiItems: sampleWikiItems,
+      formJaToNumber: baseFormJaToNumber,
+      formLabelJaToEn: baseFormLabelJaToEn,
+      formAliases: validAliases,
+      existingMasterDexNos: [25, 37, 133, 980],
+      existingMasterForms: [
+        ...oldBaselineMasterForms,
+        { dexNo: 37, form: 0, formLabelJa: null },
+        { dexNo: 37, form: 3, formLabelJa: "アローラ" },
+      ],
+    });
+    expect(vanishedBothSources.unfixable.some((u) => u.message.includes("既存種 #37"))).toBe(true);
+    expect(vanishedBothSources.finalErrors).toBeGreaterThan(0);
+
+    const vanishedFormBothSources = verifyAndFixFormMapping({
+      pokemonList: [{ id: 37, name: "Vulpix", specialty: "Berries" }],
+      nitoyonFormMap: { Alola: 3 },
+      wikiItems: [vulpixNormalWiki],
+      formJaToNumber: { アローラ: 3 },
+      formLabelJaToEn: { アローラ: "Alola" },
+      formAliases: {},
+      existingMasterDexNos: [37],
+      existingMasterForms: [
+        { dexNo: 37, form: 0, formLabelJa: null },
+        { dexNo: 37, form: 3, formLabelJa: "アローラ" },
+      ],
+    });
+    expect(vanishedFormBothSources.unfixable.some((u) => u.message.includes("既存フォーム #37 form=3"))).toBe(true);
+    expect(vanishedFormBothSources.finalErrors).toBeGreaterThan(0);
+
+    // 6. 既存エイリアスからの直接行移行（例: ドオー #980 が「ドオー」→「ドオー(パルデア)」になり
+    //    旧エイリアス "980:4": 0 を削除した場合）は消失エラーにしない
+    const wikiClodsireDirect = sampleWikiItems.map((w) =>
+      w.dexNo === 980 ? { ...w, nameJa: "ドオー(パルデア)" } : w,
+    );
+    const aliasesWithout980 = {
+      _normalFallbackReasons: validAliases._normalFallbackReasons,
+      _ingredientOverrides: validAliases._ingredientOverrides,
+      "25:6": 0,
+      "25:12": 1,
+      "133:12": 1,
+    };
+    const clodsirePreMigrate = verifyAndFixFormMapping({
+      pokemonList: samplePokemonList,
+      nitoyonFormMap: baseNitoyonFormMap,
+      wikiItems: wikiClodsireDirect,
+      formJaToNumber: baseFormJaToNumber,
+      formLabelJaToEn: baseFormLabelJaToEn,
+      formAliases: aliasesWithout980,
+      existingMasterDexNos: [25, 133, 980],
+      existingMasterForms: oldBaselineMasterForms,
+      parsedGeneratedIndex: cleanSample,
+      verifyGenerated: false,
+    });
+    expect(clodsirePreMigrate.unfixable).toEqual([]);
+    expect(clodsirePreMigrate.finalErrors).toBe(0);
+    expect(clodsirePreMigrate.needsRegenerate).toBe(true);
+
+    const dropKey = <T,>(src: Record<string, T>, key: string) =>
+      Object.fromEntries(Object.entries(src).filter(([k]) => k !== key));
+    const clodsireDirectIndex = {
+      nameJaByIdForm: { ...dropKey(cleanSample.nameJaByIdForm, "980"), "17364": "ドオー(パルデア)" },
+      ingredientsByIdForm: dropKey(cleanSample.ingredientsByIdForm, "980"),
+      specialtyByIdForm: dropKey(cleanSample.specialtyByIdForm, "980"),
+      typeByIdForm: dropKey(cleanSample.typeByIdForm, "980"),
+    };
+    const clodsirePostMigrate = verifyAndFixFormMapping({
+      pokemonList: samplePokemonList,
+      nitoyonFormMap: baseNitoyonFormMap,
+      wikiItems: wikiClodsireDirect,
+      formJaToNumber: baseFormJaToNumber,
+      formLabelJaToEn: baseFormLabelJaToEn,
+      formAliases: aliasesWithout980,
+      existingMasterDexNos: [25, 133, 980],
+      existingMasterForms: oldBaselineMasterForms,
+      parsedGeneratedIndex: clodsireDirectIndex,
+      verifyGenerated: true,
+    });
+    expect(clodsirePostMigrate.unfixable).toEqual([]);
+    expect(clodsirePostMigrate.finalErrors).toBe(0);
+
+    // 対比: 通常のガーディ (#58, Fire) が両ソースから欠落しヒスイ (Rock) だけ残った場合は移行と誤判定せずエラー停止する
+    const growlitheNormalVanished = verifyAndFixFormMapping({
+      pokemonList: [
+        {
+          id: 58,
+          name: "Growlithe (Hisui)",
+          form: "Hisui",
+          specialty: "Skills",
+          ing1: { name: "herb" },
+          ing2: { name: "sausage" },
+          ing3: { name: "milk" },
+        },
+      ],
+      nitoyonFormMap: { Hisui: 13 },
+      wikiItems: [
+        {
+          dexNo: 58,
+          nameJa: "ガーディ(ヒスイ)",
+          specialtyJa: "スキル",
+          berryJa: ["オボンのみ"],
+          ingAJa: ["げきからハーブ"],
+          ingBJa: ["マメミート"],
+          ingCJa: ["モーモーミルク"],
+        },
+      ],
+      formJaToNumber: { ヒスイ: 13 },
+      formLabelJaToEn: { ヒスイ: "Hisui" },
+      formAliases: {},
+      existingMasterDexNos: [58],
+      existingMasterForms: [
+        {
+          dexNo: 58,
+          form: 0,
+          formLabelJa: null,
+          profile: {
+            specialty: "Skills",
+            type: "Fire",
+            ingredients: { a: "herb", b: "sausage", c: "milk" },
+          },
+        },
+      ],
+    });
+    expect(growlitheNormalVanished.unfixable.some((u) => u.message.includes("既存フォーム #58 form=0"))).toBe(true);
+    expect(growlitheNormalVanished.finalErrors).toBeGreaterThan(0);
+  });
+
   it("にとよん側の未知フォーム名と Wiki DB 未生成をエラーとして明示する", () => {
     const unknownNitoyonResult = verifyAndFixFormMapping({
       pokemonList: [
@@ -1787,6 +2163,9 @@ describe("auto-update-pokemon workflow safeguards", () => {
       workflow.indexOf("- name: Check for master data changes"),
     );
     expect(verifyStep).toContain("exit 1");
+    // Wiki 未収録（未実装）の保留はエラーにせず、PR 本文へ表示する
+    expect(verifyStep).toContain("PENDING=$(printf '%s\\n' \"$SUMMARY_LINE\" | grep -oP '(?<=pending=)\\d+' || echo \"0\")");
+    expect(verifyStep).toContain("ALIAS BAD|PENDING");
 
     const ingStep = workflow.slice(
       workflow.indexOf("- name: Check ingredient label maps"),
