@@ -920,6 +920,28 @@ export const pokemonDb: PokemonDbEntry[] = [
     "link": "https://wikiwiki.jp/poke_sleep/%E3%82%AC%E3%83%BC%E3%83%87%E3%82%A3"
   },
   {
+    "dexNo": 58,
+    "nameJa": "ガーディ(ヒスイ)",
+    "specialtyJa": "スキル",
+    "sleepTypeJa": "すやすや",
+    "berryJa": [
+      "オボンのみ"
+    ],
+    "ingAJa": [
+      "げきからハーブ"
+    ],
+    "ingBJa": [
+      "あじわいキノコ"
+    ],
+    "ingCJa": [
+      "あったかジンジャー"
+    ],
+    "mainSkillJa": "おてつだいカバーS",
+    "fp": 5,
+    "helpSeconds": 4400,
+    "link": "https://wikiwiki.jp/poke_sleep/%E3%82%AC%E3%83%BC%E3%83%87%E3%82%A3%28%E3%83%92%E3%82%B9%E3%82%A4%E3%81%AE%E3%81%99%E3%81%8C%E3%81%9F%29"
+  },
+  {
     "dexNo": 59,
     "nameJa": "ウインディ",
     "specialtyJa": "スキル",
@@ -940,6 +962,28 @@ export const pokemonDb: PokemonDbEntry[] = [
     "fp": 20,
     "helpSeconds": 2500,
     "link": "https://wikiwiki.jp/poke_sleep/%E3%82%A6%E3%82%A4%E3%83%B3%E3%83%87%E3%82%A3"
+  },
+  {
+    "dexNo": 59,
+    "nameJa": "ウインディ(ヒスイ)",
+    "specialtyJa": "スキル",
+    "sleepTypeJa": "すやすや",
+    "berryJa": [
+      "オボンのみ"
+    ],
+    "ingAJa": [
+      "げきからハーブ"
+    ],
+    "ingBJa": [
+      "あじわいキノコ"
+    ],
+    "ingCJa": [
+      "あったかジンジャー"
+    ],
+    "mainSkillJa": "おてつだいカバーS",
+    "fp": 20,
+    "helpSeconds": 2600,
+    "link": "https://wikiwiki.jp/poke_sleep/%E3%82%A6%E3%82%A4%E3%83%B3%E3%83%87%E3%82%A3%28%E3%83%92%E3%82%B9%E3%82%A4%E3%81%AE%E3%81%99%E3%81%8C%E3%81%9F%29"
   },
   {
     "dexNo": 69,
