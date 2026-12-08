@@ -761,6 +761,24 @@ export const pokemonMaster: PokemonMasterEntry[] = [
     "link": "https://wikiwiki.jp/poke_sleep/%E3%82%AC%E3%83%BC%E3%83%87%E3%82%A3"
   },
   {
+    "dexNo": 58,
+    "pokedexId": 58,
+    "form": 13,
+    "formLabelJa": "ヒスイ",
+    "nameJa": "ガーディ(ヒスイ)",
+    "baseNameJa": "ガーディ",
+    "specialty": "Skills",
+    "type": "Rock",
+    "typeJa": "いわ",
+    "expType": 600,
+    "ingredients": {
+      "a": "herb",
+      "b": "mushroom",
+      "c": "ginger"
+    },
+    "link": "https://wikiwiki.jp/poke_sleep/%E3%82%AC%E3%83%BC%E3%83%87%E3%82%A3%28%E3%83%92%E3%82%B9%E3%82%A4%E3%81%AE%E3%81%99%E3%81%8C%E3%81%9F%29"
+  },
+  {
     "dexNo": 59,
     "pokedexId": 59,
     "form": 0,
@@ -777,6 +795,24 @@ export const pokemonMaster: PokemonMasterEntry[] = [
       "c": "milk"
     },
     "link": "https://wikiwiki.jp/poke_sleep/%E3%82%A6%E3%82%A4%E3%83%B3%E3%83%87%E3%82%A3"
+  },
+  {
+    "dexNo": 59,
+    "pokedexId": 59,
+    "form": 13,
+    "formLabelJa": "ヒスイ",
+    "nameJa": "ウインディ(ヒスイ)",
+    "baseNameJa": "ウインディ",
+    "specialty": "Skills",
+    "type": "Rock",
+    "typeJa": "いわ",
+    "expType": 600,
+    "ingredients": {
+      "a": "herb",
+      "b": "mushroom",
+      "c": "ginger"
+    },
+    "link": "https://wikiwiki.jp/poke_sleep/%E3%82%A6%E3%82%A4%E3%83%B3%E3%83%87%E3%82%A3%28%E3%83%92%E3%82%B9%E3%82%A4%E3%81%AE%E3%81%99%E3%81%8C%E3%81%9F%29"
   },
   {
     "dexNo": 69,

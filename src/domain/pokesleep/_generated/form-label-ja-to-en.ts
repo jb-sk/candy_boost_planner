@@ -12,5 +12,6 @@ export const formLabelJaToEn: Record<string, string> = {
   "ちゅうだま": "Medium",
   "おおだま": "Large",
   "ギガだま": "Jumbo",
-  "キャプテン": "Captain"
+  "キャプテン": "Captain",
+  "ヒスイ": "Hisui"
 };

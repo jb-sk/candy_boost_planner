@@ -280,7 +280,9 @@ export const pokemonNameJaByIdForm = {
   "41671": "パンプジン(ギガだま)",
   "45081": "ピカチュウ(キャプテン)",
   "49177": "ピカチュウ(ハロウィン)",
-  "49285": "イーブイ(ハロウィン)"
+  "49285": "イーブイ(ハロウィン)",
+  "53306": "ガーディ(ヒスイ)",
+  "53307": "ウインディ(ヒスイ)"
 } as const;
 
 export const pokemonExpTypeByIdForm = {
@@ -540,7 +542,9 @@ export const pokemonExpTypeByIdForm = {
   "41671": 600,
   "45081": 600,
   "49177": 600,
-  "49285": 600
+  "49285": 600,
+  "53306": 600,
+  "53307": 600
 } as const;
 
 export const pokemonSpecialtyByIdForm = {
@@ -800,7 +804,9 @@ export const pokemonSpecialtyByIdForm = {
   "41671": "Ingredients",
   "45081": "Berries",
   "49177": "Berries",
-  "49285": "Skills"
+  "49285": "Skills",
+  "53306": "Skills",
+  "53307": "Skills"
 } as const;
 
 export const pokemonTypeByIdForm = {
@@ -1060,7 +1066,9 @@ export const pokemonTypeByIdForm = {
   "41671": "Ghost",
   "45081": "Electric",
   "49177": "Electric",
-  "49285": "Normal"
+  "49285": "Normal",
+  "53306": "Rock",
+  "53307": "Rock"
 } as const;
 
 export const pokemonTypeJaByIdForm = {
@@ -1320,7 +1328,9 @@ export const pokemonTypeJaByIdForm = {
   "41671": "ゴースト",
   "45081": "でんき",
   "49177": "でんき",
-  "49285": "ノーマル"
+  "49285": "ノーマル",
+  "53306": "いわ",
+  "53307": "いわ"
 } as const;
 
 export const pokemonIngredientsByIdForm = {
@@ -2598,6 +2608,16 @@ export const pokemonIngredientsByIdForm = {
     "a": "pumpkin",
     "b": "cacao",
     "c": "milk"
+  },
+  "53306": {
+    "a": "herb",
+    "b": "mushroom",
+    "c": "ginger"
+  },
+  "53307": {
+    "a": "herb",
+    "b": "mushroom",
+    "c": "ginger"
   }
 } as const;
 
@@ -2724,8 +2744,14 @@ export const pokemonIdFormsByNameJa = {
   "ガーディ": [
     58
   ],
+  "ガーディ(ヒスイ)": [
+    53306
+  ],
   "ウインディ": [
     59
+  ],
+  "ウインディ(ヒスイ)": [
+    53307
   ],
   "マダツボミ": [
     69
