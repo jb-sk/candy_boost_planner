@@ -10,7 +10,7 @@ import type { ExpGainNature } from "../../types";
 import { __boostPlanTestHooks, createBoostPlanner, planBoosts, type BoostPlan, type RaiseSaving } from "../boostPlan";
 
 /**
- * 全体のLvを伸ばすのアメブの配り方（モデル）を、本物のソルバーで確かめる。
+ * 最適化のアメブの配り方（モデル）を、本物のソルバーで確かめる。
  * テストデータは実在のポケモン（図鑑番号・タイプ・EXPタイプ・種族アメの系統は pokemon-master / candy-family から引く）:
  *   ピカチュウ 25（でんき・600）・ヒトカゲ 4（ほのお・600）・イーブイ 133（ノーマル・600）・フシギダネ 1（くさ・600）
  *   ゼニガメ 7（みず・600）・ミニリュウ 147（ドラゴン・900）・ラティアス 380（ドラゴン・1080）・ミュウ 151（エスパー・1320）
@@ -306,14 +306,14 @@ describe("planBoosts: 到達を伸ばす", () => {
     expect(requestedOf(r.next, "ヒトカゲ")).toBe(requestedOf(r.input, "ヒトカゲ"));
   });
 
-  it("(h2) 動かす行に個数の行（時間の睡眠目標）が入っていても、その行は到達点で表す（全員届いていれば伸びない）", () => {
+  it("(h2) 動かす行に個数の行（時間の睡眠目標）が入っていても、その行は到達点で表す（全員届いたまま節約）", () => {
     // 個数指定の行を動かす行に入れた場合、到達点（今のアメの数とアメブで届く点）を目標とみなす
     const specs: MonSpec[] = [{ dex: 25, target: 40 }, { dex: 4, target: 60, boost: 300, candyTarget: { total: 300, boosted: 300 } }];
     const input = plannerInput(specs, { shards: 1e9, stock: { species: { 25: 99999, 4: 99999 } } });
     const current = solve(input);
     expect(sum(current, (l) => (l.candyDemandMet ? 0 : 1))).toBe(0);
     const plan = planBoosts({ plannerInput: input, current, variableIds: new Set(["ピカチュウ", "ヒトカゲ"]) }, "candy");
-    expect(plan.kind).toBe("none");
+    expect(plan).toMatchObject({ kind: "plan", predictedMet: new Set(["ピカチュウ", "ヒトカゲ"]) });
   });
 
   it("(i) 今のアメブを残す規則: 要るアメ・かけらが同じになる行は今のアメブのまま入れる", () => {
@@ -365,13 +365,15 @@ describe("planBoosts: 伸びない", () => {
     expect(planBoosts({ plannerInput: input, current, variableIds: ids }, "shards")).toEqual({ kind: "none" });
   });
 
-  it("全員届いている: none", () => {
+  it("全員届いている場合は全員の要求を満たす節約案を求める", () => {
     const specs: MonSpec[] = [{ dex: 25, target: 40 }, { dex: 133, target: 40 }];
     const input = plannerInput(specs, { shards: 100000000, stock: { species: { 25: 99999, 133: 99999 } } });
     const current = solve(input);
     const ids = new Set(input.pokemonList.map((p) => p.pokemonId));
     expect(sum(current, (l) => (l.candyDemandMet ? 0 : 1))).toBe(0);
-    expect(planBoosts({ plannerInput: input, current, variableIds: ids }, "candy")).toEqual({ kind: "none" });
+    for (const saving of ["candy", "shards"] as const) {
+      expect(planBoosts({ plannerInput: input, current, variableIds: ids }, saving)).toMatchObject({ kind: "plan", predictedMet: ids });
+    }
   });
 
   it("アメブなしのスロット（boost.kind が none）・動かす行が空: none", () => {

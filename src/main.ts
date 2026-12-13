@@ -1,5 +1,6 @@
 import "./backup/promotePendingRestoreOnStartup";
-import "@fontsource-variable/m-plus-2";
+import "@fontsource-variable/inter";
+import "@fontsource-variable/noto-sans-jp";
 
 import { createApp } from "vue";
 import App from "./App.vue";

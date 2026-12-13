@@ -554,7 +554,8 @@ describe('fbl01d feasibility performance fixture', () => {
     });
     expect(result.performance?.prefixSearch).toMatchObject({
       maxFeasiblePrefix: 6,
-      solved: 2,
+      // 同タイプを含む余り最小では、上限の判定1回で内訳も確定する。
+      solved: mode === 'surplusFirst' ? 1 : 2,
       rejected: 0,
       inconclusive: 0,
       upperScanProbes: 0,

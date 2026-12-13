@@ -25,9 +25,11 @@ export type CandyRunSpec = {
   totalCap: number;
   shardLimit: number;
   kind: BoostEvent;
-  /** false を返した時点で消費を止める。 */
-  shouldContinue: (level: number, expInLevel: number) => boolean;
-};
+} & (
+  | { target: { level: number; expInLevel: number }; shouldContinue?: never }
+  /** 任意の停止条件は1個ごとに判定する。 */
+  | { shouldContinue: (level: number, expInLevel: number) => boolean; target?: never }
+);
 
 /**
  * アメブ優先・かけら課金・EXP加算を一意に実装する消費中核。
@@ -45,34 +47,43 @@ export function simulateCandyRun(
   let normal = Math.max(0, Math.floor(spec.normalBudget));
   const totalCap = Math.max(0, Math.floor(spec.totalCap));
   let boostUsed = 0; let normalUsed = 0; let shards = 0;
-  const useCandy = (isBoost: boolean): boolean => {
-    if (level >= maxLevel) return false;
+  const target = spec.target;
+  // 小数倍率では反復加算と乗算の丸めが異なり、残りかけらの割り算で消費数が0にもなる。
+  // その場合は通常アメへ切り替わった後も、1個ごとの加算順を保つ。
+  const rule = boostRules[spec.kind];
+  const canBatch = target && Number.isInteger(rule.expMultiplier) && Number.isInteger(rule.shardMultiplier)
+    && Number.isInteger(expInLevel) && Number.isInteger(target.expInLevel);
+  while (level < maxLevel && boostUsed + normalUsed < totalCap) {
+    if (target) {
+      if (level > target.level || (level === target.level && expInLevel >= target.expInLevel)) break;
+    } else if (!spec.shouldContinue(level, expInLevel)) break;
+    const isBoost = boost > 0;
     const available = isBoost ? boost : normal;
-    if (available <= 0) return false;
+    if (available <= 0) break;
     const shard = (dreamShardsPerCandy[level + 1] ?? 0)
       * (isBoost ? boostRules[spec.kind].shardMultiplier : 1);
-    if (shards + shard > spec.shardLimit) return false;
-    if (isBoost) { boost--; boostUsed++; } else { normal--; normalUsed++; }
-    expInLevel += calcExpPerCandy(level, pokemon.nature, isBoost ? spec.kind : 'none');
-    shards += shard;
+    if (shards + shard > spec.shardLimit) break;
+    const gain = calcExpPerCandy(level, pokemon.nature, isBoost ? spec.kind : 'none');
+    // 同じLv・同じブーストなら単価とEXPは一定。次のLvまたは目標に届く最後の1個までまとめる。
+    let needed = calcExp(level, level + 1, pokemon.expType);
+    let count = 1;
+    if (canBatch) {
+      const end = level === target.level ? Math.min(needed, target.expInLevel) : needed;
+      count = Math.min(
+        available, totalCap - boostUsed - normalUsed,
+        shard > 0 ? Math.floor((spec.shardLimit - shards) / shard) : Infinity,
+        Math.max(1, Math.ceil((end - expInLevel) / gain)),
+      );
+    }
+    if (isBoost) { boost -= count; boostUsed += count; } else { normal -= count; normalUsed += count; }
+    expInLevel += gain * count;
+    shards += shard * count;
     while (level < maxLevel) {
-      const needed = calcExp(level, level + 1, pokemon.expType);
       if (expInLevel < needed) break;
       expInLevel -= needed;
       level++;
+      if (level < maxLevel) needed = calcExp(level, level + 1, pokemon.expType);
     }
-    return true;
-  };
-  while (
-    level < maxLevel
-    && boostUsed + normalUsed < totalCap
-    && spec.shouldContinue(level, expInLevel)
-  ) {
-    if (boost > 0) {
-      if (!useCandy(true)) break;
-      continue;
-    }
-    if (!useCandy(false)) break;
   }
   const expGained = calcExp(pokemon.currentLevel, level, pokemon.expType)
     + expInLevel
@@ -112,6 +123,6 @@ export function simulateCandyBudget(
     totalCap: totalBudget,
     shardLimit,
     kind,
-    shouldContinue: () => true,
+    target: { level: maxLevel, expInLevel: 0 },
   });
 }

@@ -2,6 +2,8 @@ import { describe, expect, it } from "vitest";
 import type { PokemonBoxEntryV1 } from "../types";
 import { calcExp } from "../pokesleep/exp";
 import { maxLevel } from "../pokesleep/tables";
+import { pokemonMaster } from "../pokesleep/pokemon-master";
+import { getPokemonType, getPokemonTypeJa } from "../pokesleep/pokemon-names";
 import { clampExpRemaining, resolveIndividual } from "../individual";
 
 function entry(partial: Partial<PokemonBoxEntryV1> = {}): PokemonBoxEntryV1 {
@@ -17,6 +19,22 @@ function entry(partial: Partial<PokemonBoxEntryV1> = {}): PokemonBoxEntryV1 {
 }
 
 describe("resolveIndividual", () => {
+  it("resolves each registered form and never loses the type of a single-type species", () => {
+    for (const { pokedexId, form, expType, nameJa, type, typeJa } of pokemonMaster) {
+      const e = entry({
+        label: nameJa,
+        derived: { pokedexId, form, level: 34, expType, expGainNature: "normal", natureName: "" },
+      });
+      expect(type, nameJa).not.toBe("unknown");
+      expect(resolveIndividual(e).pokemonType, nameJa).toBe(type);
+      expect(getPokemonTypeJa(pokedexId, form), nameJa).toBe(typeJa);
+      if (pokemonMaster.every(p => p.pokedexId !== pokedexId || p.type === type)) {
+        expect(getPokemonType(pokedexId), nameJa).toBe(type);
+        expect(getPokemonTypeJa(pokedexId), nameJa).toBe(typeJa);
+      }
+    }
+  });
+
   it("uses the shared defaults when nothing is set (Lv 1, 600, normal, 0h)", () => {
     expect(resolveIndividual(entry())).toEqual({
       level: 1,

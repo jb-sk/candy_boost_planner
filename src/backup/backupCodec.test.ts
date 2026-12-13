@@ -1,4 +1,5 @@
 import { readFileSync } from "node:fs";
+import { pokemonMaster } from "../domain/pokesleep/pokemon-master";
 import { describe, expect, it } from "vitest";
 import type { CalcRowV1, CalcSaveSlotV1 } from "../persistence/calc";
 import { DEFAULT_SLEEP_SETTINGS } from "../persistence/calc";
@@ -72,6 +73,51 @@ function backup(): CandyBoostPlannerBackupV4 {
 }
 
 describe("backup codec", () => {
+  it.each(pokemonMaster.filter(p => [710, 711, 849, 37, 38, 58, 59, 194].includes(p.pokedexId) && p.form !== 0))(
+    "repairs the old form-independent type of $nameJa",
+    ({ pokedexId, form, nameJa, type }) => {
+      const value = backup();
+      const individual = entry(nameJa, pokedexId);
+      individual.derived!.form = form;
+      value.data.box.entries = [individual];
+      const oldType = pokemonMaster.find(p => p.pokedexId === pokedexId && p.form === 0)?.type ?? "unknown";
+      const saved = { ...row(nameJa, individual.id, pokedexId), pokemonType: oldType };
+      value.data.calculator.slots[1] = slot("2", [saved]);
+      const parsed = parseBackup(stringifyBackup(value));
+      expect(parsed.backup.data.calculator.slots[1]?.rows[0]?.pokemonType).toBe(type);
+    },
+  );
+
+  it("repairs unknown types from the linked form on import and export without changing saved rows", () => {
+    const { data } = backup();
+    const pumpkin = entry("パンプジン(おおだま)", 711);
+    pumpkin.derived!.form = 9;
+    data.box.entries = [pumpkin];
+    const saved = { ...row("パンプジン(おおだま)", pumpkin.id, 711), pokemonType: "unknown" };
+    data.calculator.slots[1] = slot("2", [saved]);
+    const parsed = parseBackup(stringifyBackup({ ...backup(), data }));
+    expect(parsed.backup.data.calculator.slots[1]?.rows[0]?.pokemonType).toBe("Ghost");
+    const exported = createBackup({
+      ...data.globalSettings,
+      boxEntries: [{ ...pumpkin, source: "manual" }],
+      calculator: data.calculator,
+    });
+    expect(exported.data.calculator.slots[1]?.rows[0]?.pokemonType).toBe("Ghost");
+    expect(saved.pokemonType).toBe("unknown");
+  });
+
+  it("recovers a shared type without a box link but rejects invalid types and unknown candy keys", () => {
+    const value = backup();
+    const saved = { ...row("パンプジン(おおだま)", undefined, 711), pokemonType: "unknown" };
+    value.data.calculator.slots[0] = slot("1", [saved]);
+    expect(parseBackup(stringifyBackup(value)).backup.data.calculator.slots[0]?.rows[0]?.pokemonType).toBe("Ghost");
+    saved.pokemonType = "invalid";
+    expect(() => parseBackup(stringifyBackup(value))).toThrow(/pokemonType/);
+    saved.pokemonType = "Ghost";
+    value.data.globalSettings.candyInventory.typeCandy = { unknown: { s: 1, m: 0 } };
+    expect(() => parseBackup(stringifyBackup(value))).toThrow(/typeCandy/);
+  });
+
   it("round-trips custom tag definitions and entry assignments", () => {
     const value = backup();
     value.data.box.tags = [{ id: "tag-1", name: "アメブ候補" }];

@@ -98,49 +98,35 @@ test.describe('04-calculator A. 初期状態', () => {
     await calc.emptyHelpLink.click();
     const usagePanel = page.getByTestId('help-panel-usage');
     await expect(usagePanel).toBeVisible();
-    await expect(usagePanel.locator('.section')).toHaveCount(6);
-
-    const descriptionFor = (title: string) => usagePanel
-      .locator('dt')
-      .filter({ hasText: title })
-      .locator('+ dd');
-    await expect(descriptionFor('睡眠育成設定')).not.toContainText('計算結果の「内訳」');
-    await expect(descriptionFor('結果の見方'))
-      .toContainText('計算結果の「内訳」を展開すると睡眠EXPの詳細が表示されます。');
-    await expect(descriptionFor('目標設定'))
-      .toContainText('結果に必要なリソースが表示されます。');
-    await expect(descriptionFor('既定のアメブ目標Lv'))
-      .toContainText('ポケモンを計算機に追加や、アメブ再割当などで使うアメブ目標Lvです。');
-    await expect(descriptionFor('保存と削除')).toContainText(
-      '操作を30回までやり直せます。タブを切り替えると操作履歴がクリアされます。',
-    );
-    await expect(descriptionFor('バックアップ')).toContainText(
-      '設定画面上部の「データのバックアップ」タブから、計算機、設定、ポケモンボックスを丸ごとバックアップ・復元できます。',
-    );
-    const helpTitles = await usagePanel.locator('.section--basic dt').allTextContents();
-    expect(helpTitles.indexOf('バックアップ')).toBe(helpTitles.indexOf('保存と削除') + 1);
-
-    await expect(descriptionFor('目標Lvまでに必要なリソースを知りたい')).toHaveText(
-      '現在Lv、あとEXP、目標Lvを入力すると、不足分も含めた必要なリソース量が結果に表示されます。',
-    );
-    await expect(descriptionFor('アメの数を指定して到達Lvを知りたい')).toHaveText(
-      '「アメ個数指定」にアメの数を入れると、その個数に対する結果が表示されます。',
-    );
-    await expect(descriptionFor('育成を睡眠時間1000h / 2000hで仕上げたい')).toHaveText(
-      '睡眠目標から1000h / 2000hを選ぶと、ちょうどその時間寝れば目標Lvに到達できるようにアメの数を調節します。あらかじめ十分なリソースと、睡眠育成設定、ポケモンの累計睡眠時間を設定してください。日数や時間は目安としてお使いください。',
-    );
-    // 目的別: 目標設定 / アメ個数指定 / おひるね島 / 睡眠
-    await expect(usagePanel.locator('.section--purpose dt')).toHaveCount(4);
-    await expect(descriptionFor('おひるね島で育てたい')).toContainText('目標Lvまで預ける時間が表示されます');
-    await expect(usagePanel.locator('.section--allocation .section__note')).toHaveText(
-      '※「バランス」「EXP最大」はタイプアメや万能Sをより多く使います。バッグを空けたいときはこちらが適しています。',
-    );
-    await expect(usagePanel).toContainText(
-      '① 週の個数を基準に、倍率が高いGSDやあおいタネの設定を優先します',
-    );
-    await expect(usagePanel).toContainText(
-      '④「お香の在庫」を入れると、在庫が尽きた日からお香なしで計算します',
-    );
+    await expect(usagePanel.getByRole('heading', { level: 3 })).toHaveText([
+      '育成結果の見方', '育成の優先順位', 'アメブの再割当',
+      'シンプル ✦ 最適化', 'アイテムの使用優先順位と配分方針', '睡眠とおひるね島',
+      '成長のお香の置き方', 'データの取り込み・保存・バックアップ', 'データ出典',
+    ]);
+    await expect(usagePanel.locator('section').filter({ hasText: 'アメブの再割当' }))
+      .toContainText('目標Lvに届く最小限のアメブ個数にする');
+    await expect(usagePanel).toContainText('タイプS → タイプM → 万能S → 万能M → 万能L');
+    await expect(usagePanel).toContainText('200h・500h・1000h・2000hはおやすみリボン');
+    await expect(usagePanel.getByText('交換したアメのうち、ゆめのかけらが足りずに使えない分は「持ち越し」、目標や指定個数を超えた分は「余り」と表示します。配分を決めるときは両方を合わせて比較します。', { exact: true })).toBeVisible();
+    await expect(usagePanel.getByText('持ち越し')).toHaveCount(1);
+    await expect(usagePanel).toContainText('交換後に残るアメを1匹あたり2個以内');
+    await expect(usagePanel).toContainText('結果画面には全員分の合計を表示します');
+    await expect(usagePanel).toContainText('目標Lvも自動で変わります');
+    await expect(usagePanel.getByText(/グッドスリープデー/)).toBeVisible();
+    await expect(usagePanel.locator('summary')).toHaveText('睡眠EXPの計算式');
+    await expect(usagePanel.locator('code').first()).toBeHidden();
+    const sleepNote = usagePanel.locator('section').filter({ hasText: '睡眠とおひるね島' }).locator('p').last();
+    await expect(sleepNote).toHaveText('計算結果の「内訳」から睡眠EXPの詳細を確認できます。');
+    await expect(sleepNote).toBeVisible();
+    await expect(usagePanel.locator('.credits__list a')).toHaveCount(4);
+    await expect(usagePanel.locator('.credits__list a').last()).toBeVisible();
+    await page.setViewportSize({ width: 320, height: 680 });
+    await usagePanel.locator('summary').click();
+    await expect(usagePanel.locator('code')).toHaveCount(3);
+    await expect(usagePanel.locator('code').first()).toBeVisible();
+    expect(await usagePanel.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+    await usagePanel.locator('summary').press('Enter');
+    await expect(usagePanel.locator('code').first()).toBeHidden();
   });
 
   // データ出典は「主な参照3件＋全一覧のREADME」。文言ではなく行き先で固定するので、
@@ -170,7 +156,14 @@ test.describe('04-calculator A. 初期状態', () => {
     await page.getByRole('button', { name: 'EN', exact: true }).click();
     await expect(page.locator('main.shell')).toHaveAttribute('data-locale', 'en');
     await openHelp();
-    await expect(usagePanel.locator('a[href$="/README.md"]')).toHaveCount(1);
+    await expect(usagePanel.locator('a[href$="/README.md"]')).toBeVisible();
+    await expect(usagePanel.getByRole('heading', { name: 'Simple ✦ Optimize' })).toBeVisible();
+    await expect(usagePanel).toContainText('Good-Night Ribbons');
+    await expect(usagePanel.locator('code').first()).toBeHidden();
+    await page.setViewportSize({ width: 320, height: 680 });
+    await usagePanel.locator('summary').click();
+    await expect(usagePanel.locator('code').first()).toBeVisible();
+    expect(await usagePanel.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
   });
 
   // イベント履歴は 2026-08-28 にヘルプから分離した専用モーダル（ヘッダーのボタンから開く）
@@ -2478,27 +2471,11 @@ test.describe('04-calculator G. プログレスバー・サマリー表示', () 
     await expect(calc.shardsBar).toBeVisible();
   });
 
-  test('36b. 全テーマでサマリーの横棒が育成プランと同じ色になる', async ({ page }) => {
+  test('36b. 全テーマでサマリーのアメブとかけらの横棒に異なる色が付く', async ({ page }) => {
     const calc = new CalcPanelPage(page);
     const boostFill = calc.boostCandyBar.locator('.calcBar__fill--active');
     const shardsFill = calc.shardsBar.locator('.calcBar__fill--active');
     const backgroundColor = (el: Element) => getComputedStyle(el).backgroundColor;
-    // 育成プラン（.exportSheet）の横棒の色を、仮の要素に塗って読み取る
-    const planColors = () =>
-      page.evaluate(() => {
-        const sheet = document.createElement('div');
-        sheet.className = 'exportSheet';
-        const probe = document.createElement('div');
-        sheet.append(probe);
-        document.body.append(sheet);
-        const read = (name: string) => {
-          probe.style.background = `var(${name})`;
-          return getComputedStyle(probe).backgroundColor;
-        };
-        const colors = { boost: read('--bar-fill'), shards: read('--bar-shards-fill') };
-        sheet.remove();
-        return colors;
-      });
 
     const themePicker = new ThemePickerPage(page);
     const themes = await themePicker.themeIds();
@@ -2509,10 +2486,11 @@ test.describe('04-calculator G. プログレスバー・サマリー表示', () 
       await page.reload();
       await themePicker.expectValue(theme);
       await calc.stickySummary.click();
-      const plan = await planColors();
-      expect({ theme, boost: await boostFill.evaluate(backgroundColor), shards: await shardsFill.evaluate(backgroundColor) })
-        .toEqual({ theme, ...plan });
-      expect(plan.boost, theme).not.toBe(plan.shards);
+      const boost = await boostFill.evaluate(backgroundColor);
+      const shards = await shardsFill.evaluate(backgroundColor);
+      expect(boost, theme).not.toBe('rgba(0, 0, 0, 0)');
+      expect(shards, theme).not.toBe('rgba(0, 0, 0, 0)');
+      expect(boost, theme).not.toBe(shards);
     }
   });
 
@@ -4444,17 +4422,27 @@ test.describe('04-calculator J. アメブのおすすめ（境界の行）', () 
     await calc.setRowSpeciesCandy(row, '300');
     await calc.waitForPlannerResult();
 
+    const carryover = row.getByTestId('result-reachable-carryover');
+    await expect(carryover).toHaveText(/^持ち越し\s*\d+\s*\?$/);
+    const carryoverHint = carryover.getByRole('button', { name: '持ち越しの説明' });
+    await carryoverHint.click();
+    await expect(carryoverHint).toHaveAttribute('aria-expanded', 'true');
+    await expect(page.getByTestId('calc-hint-popover')).toHaveText('交換したアメのうち、かけら不足で使えない分。もともともっていたアメは含まれません。');
+    await page.getByTestId('calc-hint-overlay').click({ position: { x: 5, y: 5 } });
+    await expect(carryoverHint).toHaveAttribute('aria-expanded', 'false');
+
     const hintBtn = row.getByTestId('hintBtn');
     await expect(hintBtn).toHaveClass(/hintIcon--warn/);
     await expect(hintBtn).toHaveAttribute('aria-label', 'アメブ個数のヒント（警告あり）');
     await hintBtn.click();
     await expect(page.getByTestId('calc-hint-boost-advice-reach')).toContainText('アメブを699個にすると、浮いたかけらで目標Lvに届きます。');
-    await expect(page.getByTestId('calc-hint-boost-advice-surplus')).toContainText('アメブを800個にすると、余りが98→0になります（到達Lv57）。');
+    await expect(page.getByTestId('calc-hint-boost-advice-surplus')).toContainText('アメブを800個にすると、余りと持ち越しの合計が98→0になります（到達Lv57）。');
 
     // 余りのおすすめを押すと、アメブ個数が800になる。アメブ800個なら余り0なので、余りのおすすめは消える（届くおすすめは残る）
     await page.getByTestId('calc-hint-boost-advice-surplus-apply').click();
     await expect(calc.getRowBoostCandyInput(row)).toHaveValue('800');
     await calc.waitForPlannerResult();
+    await expect(row.getByTestId('result-reachable-carryover')).toHaveCount(0);
     await expect(page.getByTestId('calc-hint-boost-advice-surplus')).toHaveCount(0);
     await expect(page.getByTestId('calc-hint-boost-advice-reach')).toBeVisible();
 

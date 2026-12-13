@@ -5,6 +5,7 @@ import { SLEEP_TARGET_MODES, type SleepTargetMode } from "../domain/sleep-target
 import { maxTargetExpInLevel } from "../domain/level-planner/deriveTarget";
 import { pokemonMaster } from "../domain/pokesleep/pokemon-master";
 import { PokemonTypes } from "../domain/pokesleep/pokemon-types";
+import { repairRowTypes } from "./repairRowTypes";
 import { applyIndividualMigration, migrateLegacyIndividuals } from "../persistence/legacyIndividuals";
 import { DEFAULT_SLEEP_SETTINGS, migrateLegacyPeakCandyTarget, SLEEP_TARGET_HOURS_OPTIONS, type CalcRowV1, type CalcSaveSlotV1 } from "../persistence/calc";
 import { compareGameDates, normalizeGameDate, normalizeTimeZone } from "../domain/pokesleep/game-date";
@@ -35,6 +36,7 @@ import {
 
 const knownPokedexIds = new Set(pokemonMaster.map((entry) => entry.pokedexId));
 const pokemonTypes = new Set<string>(PokemonTypes);
+const rowPokemonTypes = new Set([...PokemonTypes, "unknown"]);
 const expTypes = new Set([600, 900, 1080, 1320]);
 const natures = new Set(["down", "normal", "up"]);
 const boostKinds = new Set(["none", "mini", "full"]);
@@ -305,7 +307,7 @@ function validateRow(value: unknown, path: string, sourceSchemaVersion: 1 | 2 | 
     id: stringAt(row.id, `${path}.id`, false),
     boxId: optionalString(row.boxId, `${path}.boxId`),
     pokedexId: optionalNumber(row.pokedexId, `${path}.pokedexId`, 1),
-    pokemonType: row.pokemonType === undefined ? undefined : enumAt(row.pokemonType, `${path}.pokemonType`, pokemonTypes),
+    pokemonType: row.pokemonType === undefined ? undefined : enumAt(row.pokemonType, `${path}.pokemonType`, rowPokemonTypes),
     title: stringAt(row.title, `${path}.title`),
     srcLevel,
     dstLevel,
@@ -482,6 +484,7 @@ export function parseBackup(text: string): ValidatedBackup {
   const entries = sourceSchemaVersion < 4
     ? applyIndividualMigration(validatedEntries, migrateLegacyIndividuals(box, calculator, activeSlotIndex), new Date())
     : validatedEntries;
+  repairRowTypes(entries, slots);
   const slotIds = new Set<string>();
   slots.forEach((slot, index) => {
     if (!slot?.slotId) return;

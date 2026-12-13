@@ -70,13 +70,8 @@ function makeSource(n: number, overrides: Partial<ExportImageSource> = {}): Expo
     rows: makeRows(n),
     totals: { boostCandy: 10 * n, normalCandy: 20 * n, totalCandy: 30 * n, shards: 100 * n },
     boostUnused: 0,
-    shardsUsed: 100 * n,
     shardsCap: 4000000,
-    boostUsagePct: 10,
-    boostCap: 1000,
-    boostFillPct: 10,
-    shardsUsagePct: 1,
-    shardsFillPct: 1,
+    boostCap: 10 * n,
     universalCandyRanking: [],
     universalCandyUsedTotal: { s: 0, m: 0, l: 0 },
     boostKind: "full",
@@ -94,9 +89,22 @@ function layoutFor(n: number, overrides: Partial<ExportImageSource> = {}) {
   return computeExportImageLayout(model, FALLBACK_STYLE, fakeMeasure);
 }
 
+describe("computeExportImageLayout — 合計カード", () => {
+  it("3枚のときだけ等幅にし、2枚・4枚ではかけら合計を広くする", () => {
+    const three = layoutFor(1).resources.cards;
+    expect(three).toHaveLength(3);
+    expect(three[1].width).toBeCloseTo(three[0].width);
+    expect(three[2].width).toBeCloseTo(three[0].width);
+    const two = layoutFor(1, { boostKind: "none" }).resources.cards;
+    const four = layoutFor(1, { boostUnused: 1, boostCap: 11 }).resources.cards;
+    expect(two[1].width).toBeCloseTo(two[0].width * 1.3);
+    expect(four[3].width).toBeCloseTo(four[0].width * 1.3);
+  });
+});
+
 describe("computeExportImageLayout — 高さ", () => {
   it("boost・1行・pie/warning なしの論理高さが固定値", () => {
-    expect(layoutFor(1).logicalHeight).toBe(562);
+    expect(layoutFor(1).logicalHeight).toBe(444);
   });
 
   it("行が増えると ROW_H 分だけ高くなる", () => {
@@ -134,6 +142,15 @@ describe("computeExportImageLayout — 列", () => {
     for (let i = 1; i < layout.columns.length; i++) {
       expect(layout.columns[i].x).toBeGreaterThan(layout.columns[i - 1].x);
     }
+  });
+
+  it.each(["full", "none"] as const)("睡眠後のLvがあるときだけLv列を広げる (%s)", (boostKind) => {
+    const rows = makeRows(2);
+    const compact = layoutFor(2, { boostKind, rows });
+    rows[1].sleepTargetLevel = 32;
+    const mixed = layoutFor(2, { boostKind, rows });
+    expect(compact.columns[1].width).toBeLessThan(mixed.columns[1].width);
+    expect(compact.columns[0].width).toBeGreaterThan(mixed.columns[0].width);
   });
 
   it("none モードは 4 列（boost/normal を含まない）", () => {

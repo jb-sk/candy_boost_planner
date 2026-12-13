@@ -4,12 +4,13 @@ import type { Composer } from "vue-i18n";
 import type { CalcRow, CalcStore } from "../../../composables/useCalcStore";
 import { useCandyStore } from "../../../composables/useCandyStore";
 import { cancelPersist } from "../../../persistence/deferredPersist";
-import { addBoxRow, createCalcStore } from "../../../../tests/helpers/fakeIndividuals";
+import { addBoxRow, createCalcStore, fakeIndividualsOf } from "../../../../tests/helpers/fakeIndividuals";
 import type { LevelPlannerResult } from "../../level-planner/types";
 import {
   canAdjustTarget,
   candyUnitsOf,
   initialFineTuneState,
+  isDraftEmpty,
   boostRange,
   boostSlotRemaining,
   reduceFineTune,
@@ -207,7 +208,7 @@ describe("reduceFineTune: 本物のストアを deps に渡す", () => {
     expect(store.evaluateRows(rows).plannerInput!.dreamShards).toBe(1000);
   });
 
-  it("設定欄: 既定のアメブ目標Lvを変えると、自動の行だけを「再計算」と同じ手順で配り直す（手で入れた行・アメブ目標Lvを選んだ行は同じ参照）", () => {
+  it("設定欄: 既定のアメブ目標Lvを変えると、手入力・個別目標を含め計算機のアメブ再割当と一致する", () => {
     const store = newStore(100_000);
     const auto = add(store, "auto", 25, 10, 60);
     const manual = add(store, "manual", 25, 10, 60);
@@ -217,15 +218,37 @@ describe("reduceFineTune: 本物のストアを deps に渡す", () => {
     const rows = store.rows.value;
     const next = store.withDefaultBoostReachLevelRows(rows, 30);
     expect(rowOf(next, auto).boostReachLevel).toBe(30);
-    expect(rowOf(next, manual)).toBe(rowOf(rows, manual));
-    expect(rowOf(next, picked)).toBe(rowOf(rows, picked));
+    expect(rowOf(next, manual).boostOrExpAdjustment).toBeUndefined();
+    expect(rowOf(next, picked)).toMatchObject({ boostReachLevel: 30, boostReachAuto: true });
     // 新しい既定で評価したアメブは、目標Lvまでより少ない
     const evaluatedBefore = store.evaluateRows(rows).byId.get(auto)!.effectiveBoost;
     expect(store.evaluateRows(next).byId.get(auto)!.effectiveBoost).toBeLessThan(evaluatedBefore);
     // 計算機の設定は変えない
     expect(store.defaultBoostReachLevel.value).toBeNull();
-    // 既定を変えなければ、どの行も同じ参照
-    expect(store.withDefaultBoostReachLevelRows(rows, null)).toEqual(rows);
+    expect(store.rows.value).toBe(rows);
+    store.setDefaultBoostReachLevel(30);
+    store.resetAllBoostCandy();
+    expect(next).toEqual(store.rows.value);
+    expect(store.withDefaultBoostReachLevelRows(next, 30)).toBe(next);
+  });
+
+  it("設定のリセットは既定Lv変更後の手入力・個別目標も再割当し、古い個数指定の記録を外す", () => {
+    const store = newStore(100_000);
+    const manual = add(store, "manual", 25, 10, 60);
+    const picked = add(store, "picked", 25, 10, 60);
+    const count = add(store, "count", 25, 10, 60);
+    const s = session(store);
+    let draft = s.ok(s.initial, { kind: "defaultBoostLevelSet", level: 30 });
+    draft = s.ok(draft, { kind: "set", rowId: manual, boost: 50 });
+    draft = s.ok(draft, { kind: "boostLevelSet", rowId: picked, level: 45 });
+    draft = s.ok(draft, { kind: "candySet", rowId: count, candy: 100 });
+    expect(rowOf(draft.rows, manual).boostOrExpAdjustment).toBe(50);
+    expect(rowOf(draft.rows, picked).boostReachAuto).toBe(false);
+    expect(draft.candyRecords[count]).toBeDefined();
+    const reset = s.ok(draft, { kind: "settingsReset" });
+    expect(reset.settings).toEqual({});
+    expect(reset.rows).toEqual(store.withDefaultBoostReachLevelRows(draft.rows, null));
+    expect(reset.candyRecords).toEqual({});
   });
 
   it("設定欄: 適用すると、最小限のアメブ・既定のアメブ目標Lv・かけら・万能アメを書き、元に戻す1回で全部戻る", () => {
@@ -251,6 +274,52 @@ describe("reduceFineTune: 本物のストアを deps に渡す", () => {
     expect(store.defaultBoostReachLevel.value).toBeNull();
     expect(store.totalShards.value).toBe(shardsBefore);
     expect(candyStore.universalCandy.value).toEqual({ s: 1, m: 2, l: 3 });
+  });
+
+  it("累計睡眠時間を手入力で元に戻すと下書きが空になる", () => {
+    const store = newStore(100_000);
+    const rowId = add(store, "pikachu", 25, 10, 50);
+    const s = session(store);
+    const edited = s.ok(s.initial, { kind: "sleepHoursSet", rowId, hours: 300 });
+    const back = s.ok(edited, { kind: "sleepHoursSet", rowId, hours: 0 });
+    expect(isDraftEmpty(s.base, back)).toBe(true);
+  });
+
+  it("残枠0で再割当後も行が同じ場合、元のアメ数に戻しても再割当前の指定は復活しない", () => {
+    const store = newStore(0);
+    store.onBoostCandyRemainingInput("0");
+    store.setDefaultBoostReachLevel(10);
+    const rowId = add(store, "eevee", 133, 10, 50);
+    const s = session(store, 0);
+    const edited = s.ok(s.initial, { kind: "candySet", rowId, candy: 1 });
+    const original = edited.candyRecords[rowId]!.m0;
+    const reset = s.ok(edited, { kind: "defaultBoostLevelSet", level: null });
+    expect(reset.rows[0]).toBe(edited.rows[0]);
+    expect(reset.candyRecords).toEqual({});
+    const back = s.ok(reset, { kind: "candySet", rowId, candy: original });
+    expect(back.rows[0]!.boostOrExpAdjustment).toBe(0);
+  });
+
+  it("累計睡眠時間のクリアと既定Lvの再割当は、適用時に個体と行へ反映し、1回で元に戻せる", () => {
+    const store = newStore(100_000);
+    const rowId = add(store, "pikachu", 25, 10, 50);
+    store.setRowSleepTarget(rowId, 1000);
+    store.setRowSleepHours(rowId, 500);
+    store.onRowBoostCandy(rowId, "50");
+    const s = session(store);
+    const boxHours = () => fakeIndividualsOf(store).individualById.value.get("pikachu")!.sleepHours;
+    const cleared = s.ok(s.initial, { kind: "sleepHoursSet", rowId, hours: 0 });
+    const draft = s.ok(cleared, { kind: "defaultBoostLevelSet", level: 30 });
+    expect(boxHours()).toBe(500);
+    expect(store.applyFineTuneDraft({
+      rows: draft.rows, speciesCandy: {}, settings: draft.settings, label: "fine-tune", expectedBase: s.base.rows,
+    })).toBe(true);
+    expect(boxHours()).toBe(0);
+    expect(rowOf(store.rows.value, rowId)).toMatchObject({ sleepHours: 0, boostReachLevel: 30 });
+    store.undo();
+    expect(boxHours()).toBe(500);
+    expect(store.rows.value).toEqual(s.base.rows);
+    expect(store.defaultBoostReachLevel.value).toBeNull();
   });
 
   it("時間の睡眠目標の行の使うアメの数は、プランナーへ渡す総アメ数（睡眠EXPを引いた数）と同じ", () => {

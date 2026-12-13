@@ -2,6 +2,7 @@ import type { DeepReadonly } from "vue";
 import type { BoxCustomTag, PokemonBoxEntryV1, SleepSettings } from "../domain/types";
 import type { CalcSaveSlotV1 } from "../persistence/calc";
 import type { CandyInventoryV2 } from "../persistence/candy";
+import { repairRowTypes } from "./repairRowTypes";
 import { BACKUP_FORMAT, BACKUP_SCHEMA_VERSION, type BackupBoxEntryV1, type CandyBoostPlannerBackupV4 } from "./types";
 
 export type BackupSnapshotSources = {
@@ -38,13 +39,16 @@ function toBackupBoxEntry(entry: DeepReadonly<PokemonBoxEntryV1>): BackupBoxEntr
 }
 
 export function createBackup(sources: BackupSnapshotSources, now = new Date()): CandyBoostPlannerBackupV4 {
+  const entries = sources.boxEntries.map(toBackupBoxEntry);
+  const calculator = clone(sources.calculator);
+  repairRowTypes(entries, calculator.slots);
   return {
     format: BACKUP_FORMAT,
     schemaVersion: BACKUP_SCHEMA_VERSION,
     exportedAt: now.toISOString(),
     data: {
       box: {
-        entries: sources.boxEntries.map((entry) => toBackupBoxEntry(entry)),
+        entries,
         tags: (sources.customTags ?? []).map((tag) => ({ ...tag })),
       },
       globalSettings: {
@@ -54,7 +58,7 @@ export function createBackup(sources: BackupSnapshotSources, now = new Date()): 
         defaultBoostReachLevel: sources.defaultBoostReachLevel,
         minimizeBoost: sources.minimizeBoost,
       },
-      calculator: clone(sources.calculator),
+      calculator,
     },
   };
 }

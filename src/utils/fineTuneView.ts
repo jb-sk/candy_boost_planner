@@ -8,6 +8,25 @@ import { sleepTargetHoursLabel } from "./sleepTimeText";
 /** シンプルで選べる欄。`row` は行の詳細（動かせる欄が無い行・名前を押したとき）。 */
 export type FineTuneField = "row" | "sleep" | "boost" | "candy";
 
+/**
+ * 欄やボタンから背景へドラッグして離すと、共通の親である背景に click が届く。
+ * 子要素が伝播を止める前に、背景で押して背景で離したことを確認する。
+ */
+export function createOverlayClickGuard(close: () => void) {
+  let onBackdrop = false;
+  return {
+    onMouseDown(event: MouseEvent) {
+      onBackdrop = event.target === event.currentTarget;
+    },
+    onMouseUp(event: MouseEvent) {
+      onBackdrop = onBackdrop && event.target === event.currentTarget;
+    },
+    onClick() {
+      if (onBackdrop) close();
+    },
+  };
+}
+
 /** 調整バーで選べる量（アメブ・アメの個数の刻み）。大きい順。目標Lvは表の欄から開く Lvピッカーで動かす。 */
 export const FINE_TUNE_STEPS: Readonly<Record<"boost" | "candy", readonly number[]>> = {
   boost: [100, 10, 1],
@@ -15,13 +34,13 @@ export const FINE_TUNE_STEPS: Readonly<Record<"boost" | "candy", readonly number
 };
 
 /**
- * 押せない見た目のボタン（全体のLvを伸ばす・目標Lvに届く最小限のアメブ個数）を押したときに出す、理由のトーストの表示時間（ふつうのトーストは 2 秒）。
+ * ボタン（最適化・目標Lvに届く最小限のアメブ個数）を押したときに出す、理由のトーストの表示時間（ふつうのトーストは 2 秒）。
  * 理由は長いので読み切れるよう長めに出し、折り返し、画面のどこかを押すとすぐ消す。
  */
 export const FINE_TUNE_REASON_TOAST = { durationMs: 6000, dismissOnPress: true, wrap: true } as const;
 
 /**
- * 機械がまとめて調整するもの（「全体のLvを伸ばす」）に添えるキラキラ。`viewBox="0 0 16 16"` の塗りの形で、大小2つの星。
+ * 機械がまとめて調整するもの（「最適化」）に添えるキラキラ。`viewBox="0 0 16 16"` の塗りの形で、大小2つの星。
  */
 export const SPARKLE_PATH =
   "M6.5 2.2C7 5.6 7.9 6.6 11.3 7.1 7.9 7.6 7 8.6 6.5 12 6 8.6 5.1 7.6 1.7 7.1 5.1 6.6 6 5.6 6.5 2.2Z"
@@ -31,11 +50,11 @@ export const SPARKLE_PATH =
 export const SLEEP_STOCK_EMOJI = "\u{1F36C}";
 export const SLEEP_TICKET_EMOJI = "\u{1F3AB}";
 
-/** 前 → 後の増減「+12」「−3」（変わっていなければ null）。減るときはマイナス記号「−」（U+2212） */
+/** 前 → 後の増減「+12」「-3」（変化なしは null）。日本語フォントでも符号が広がらないよう半角でそろえる。 */
 export function deltaText(before: number, after: number, fmt: (n: number) => string): string | null {
   const d = after - before;
   if (d === 0) return null;
-  return `${d > 0 ? "+" : "\u2212"}${fmt(Math.abs(d))}`;
+  return `${d > 0 ? "+" : "-"}${fmt(Math.abs(d))}`;
 }
 
 /** EXP補正（性格）の印（計算機の行と同じ ▲▲・▼▼）。補正なしは null */

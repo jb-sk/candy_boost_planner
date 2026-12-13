@@ -1,5 +1,5 @@
 /**
- * 「全体のLvを伸ばす」のアメブの配り方（`createBoostPlanner` / `planBoosts`）。設計書 §5.4（S72）。
+ * 「最適化」のアメブの配り方（`createBoostPlanner` / `planBoosts`）。設計書 §5.4（S72）。
  *
  * ソルバーを呼ばずに、全員のアメブ（各行のブーストに使うアメの数）を1度に決める。アイテムを価値で連続化した資源の
  * モデル（種族アメ・タイプアメ・万能アメ → 行の流れと、かけら・アメブ枠の合計）で、上の行から到達を一番伸ばし、
@@ -675,24 +675,20 @@ function compareProgress(row: RowModel, next: number): number {
   return next - row.cur;
 }
 
-interface Requests {
-  reqs: number[];
-  improved: boolean;
-}
-
 /**
  * 上の行から1行ずつ、一番先まで届く要求を決める。その行を「届く」にして、上の行の要求と一緒に満たせれば届く。
  * 満たせなければ、満たせる一番先の進みを二分探索する。下限は今の進み（それも満たせなければ始めの点で、上限を今の進みにする）。
  * 今の進みから1つ先も満たせなければ探さない（満たせるかは進みについて単調なので、二分探索の答えと同じ）。
- * 今より伸びていなければ（上の行から比べて、最初に違う行が悪い・全部同じ）improved は false。
+ * 全員達成時は全員分の要求を返す。未達の行があって、今より伸びない場合は null。
  * 伸びないと決まった時点で残りを求めずに終える（そのときの reqs は使わない）:
  * 上の行がどれも今と同じで、この行が今の進みを満たせない（今より悪い）、またはこの行が要求のある最後の行で
  * 今の進みより先を満たせない（全部同じ）とき。
  */
-function decideRequests(model: Model): Requests {
+function decideRequests(model: Model): number[] | null {
   const rows = model.rows;
+  // 全員達成時は到達点を固定し、同じ要求に対してアメ・かけらをそれぞれ節約する。
+  if (rows.every((row) => row.curMet)) return rows.map((row) => row.total);
   const reqs = rows.map(() => 0);
-  const notImproved = (): Requests => ({ reqs, improved: false });
   let lastIndex = -1;
   for (const row of rows) if (row.total > 0) lastIndex = row.index;
   /** 上の行から比べて最初に違う行の差（まだ全部同じなら 0） */
@@ -702,20 +698,20 @@ function decideRequests(model: Model): Requests {
     reqs[row.index] = row.total;
     if (satisfy(model, reqs, "fit") === null) {
       // 届かない。上の行が今と同じなら、今届いている行は悪くなる・今の進みより先を満たせなければ伸びない
-      if (lead === 0 && row.curMet) return notImproved();
+      if (lead === 0 && row.curMet) return null;
       let lo = 0;
       let hi = row.total; // lo: 満たせる、hi: 満たせない
       if (!row.curMet && row.cur > 0) {
         reqs[row.index] = row.cur;
         if (satisfy(model, reqs, "fit") !== null) lo = row.cur;
-        else if (lead === 0) return notImproved();
+        else if (lead === 0) return null;
         else hi = row.cur;
       }
       // 今の進みから1つ先も満たせなければ、探さずに今の進みに決める（伸びない行で二分探索を空回りさせない）
       if (lo === row.cur && lo + 1 < hi) {
         reqs[row.index] = lo + 1;
         if (satisfy(model, reqs, "fit") !== null) lo += 1;
-        else if (lead === 0 && row.index === lastIndex) return notImproved();
+        else if (lead === 0 && row.index === lastIndex) return null;
         else hi = lo + 1;
       }
       while (hi - lo > 1) {
@@ -728,10 +724,10 @@ function decideRequests(model: Model): Requests {
     }
     if (lead === 0) {
       lead = compareProgress(row, reqs[row.index]!);
-      if (lead < 0) return notImproved();
+      if (lead < 0) return null;
     }
   }
-  return { reqs, improved: lead > 0 };
+  return lead > 0 ? reqs : null;
 }
 
 /**
@@ -748,7 +744,8 @@ function keepCurrentBoost(kind: PositiveBoostKind, row: RowModel, q: QInfo | nul
 
 /** 同じ入力（プランナー入力・今の結果・動かす行）で、節約するもの・直しの個数を変えて何度も求める */
 export interface BoostPlanner {
-  plan(saving: RaiseSaving, margins?: ReadonlyMap<string, number>): BoostPlan;
+  /** currentShards は未達行も今の到達点で固定し、かけらの消費を抑える。 */
+  plan(saving: RaiseSaving | "currentShards", margins?: ReadonlyMap<string, number>): BoostPlan;
 }
 
 /**
@@ -757,19 +754,18 @@ export interface BoostPlanner {
  */
 export function createBoostPlanner(input: Omit<BoostPlanInput, "margins">): BoostPlanner {
   const model = buildModel(input);
-  const decided = new Map<string, Requests>();
+  const decided = new Map<string, number[] | null>();
   return {
     plan(saving, margins) {
       if (model === null) return { kind: "none" };
       for (const row of model.rows) row.margin = Math.max(0, Math.floor(margins?.get(row.id) ?? 0));
       const key = model.rows.map((row) => row.margin).join(",");
-      let requests = decided.get(key);
-      if (requests === undefined) {
-        requests = decideRequests(model);
-        decided.set(key, requests);
+      let reqs = saving === "currentShards" ? model.rows.map(row => row.cur) : decided.get(key);
+      if (reqs === undefined) {
+        reqs = decideRequests(model);
+        decided.set(key, reqs);
       }
-      const { reqs, improved } = requests;
-      if (!improved) return { kind: "none" };
+      if (reqs === null) return { kind: "none" };
       const solution = satisfy(model, reqs, saving === "candy" ? "fit" : "all");
       if (solution === null) return { kind: "none" };
       const boosts = new Map<string, number>();

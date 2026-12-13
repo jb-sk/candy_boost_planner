@@ -7,6 +7,7 @@ import type {
 } from '../types';
 import { isPerfEnabled } from '../../../utils/perf';
 import { CANDY_VALUES, MAX_ACCEPTABLE_SURPLUS, PLANNER_DEADLINE_MS } from '../constants';
+import { minimumCandyShortfall, universalSurplusFloors } from '../minimumCandyShortfall';
 import { calcExp, calcExpAndCandyMixed } from '../../pokesleep/exp';
 import { minBoostForTarget } from '../../pokesleep/minBoostForTarget';
 import { simulateCandyBudget, simulateCandyRun } from '../../pokesleep/simulateCandyBudget';
@@ -17,7 +18,7 @@ import { flatMapOf } from '../../../utils/flatMapOf';
 import { addItemPriority, compareItemPriority, emptyItemPriority, itemPriorityOf } from './itemPriority';
 import type { ItemPriorityTuple } from './itemPriority';
 import { compareRowSurplusGate } from './surplusGate';
-import { createIndependentBoundaryFeasibilitySession, createPrefixDecisionSession, fixedRowsFailFeasibilityRelaxation, hasSharedCandyFamily, hasSingleRowSupplyWithinSurplus, minSingleRowSupplySurplus, refineFeasibilityWitness, solveFeasibilityDecisionForFixedRows, solveFeasibilityForFixedRows, solveFeasibilityForFixedRowsIfTopDownCertified } from './feasibilityWitness';
+import { createIndependentBoundaryFeasibilitySession, createPrefixDecisionSession, fixedRowsFailFeasibilityRelaxation, hasSharedCandyFamily, hasSingleRowSupplyWithinSurplus, minSingleRowSupplySurplus, refineFeasibilityWitness, solveFeasibilityDecisionForFixedRows, solveFeasibilityForFixedRows, solveFeasibilityForFixedRowsIfTopDownCertified, tryExactUniversalWitness } from './feasibilityWitness';
 import { createPlannerLossLedger, toPublicPlannerLossLedger } from './lossLedger';
 import type { InternalPlannerLossLedger } from './lossLedger';
 import type { FeasibilityDemandRow, FeasibilityResult, FeasibilitySolverOptions, FeasibilityWitness } from '../types';
@@ -187,9 +188,7 @@ function simulate(pokemon: Pick<NormalizedPokemon, 'currentLevel' | 'currentExpI
     totalCap: Infinity,
     shardLimit,
     kind,
-    shouldContinue: (level, expInLevel) => (
-      level < targetLevel || (level === targetLevel && expInLevel < targetExp)
-    ),
+    target: { level: targetLevel, expInLevel: targetExp },
   });
 }
 
@@ -1500,10 +1499,10 @@ function selectFbl01dChoices(input: NormalizedInput): { choices: Candidate[]; op
   /**
    * 到達prefixの長さの上限。最初の届かない行（かけらで止まる行）は境界で、到達prefixには入れない（配分方針 §3-3）。
    *
-   * そこから、緩和（必要条件）で成り立たない長さを上から外す。緩和はアメブ・かけらの累計と種族アメの不足だけを見て、
+   * そこから、緩和（必要条件）で成り立たない長さを上から外す。緩和はアメブ・かけらの累計とアメの在庫不足だけを見て、
    * 余りの上限・配分方針を見ない（`validateDemandRows` が読むのは boostKind・boostLimit・dreamShards だけ）ので、
-   * 余り最小の1・2周目とバランスのゲート内外で同じ値になる。緩和は長さについて単調とは限らない（同じ系統に別タイプの
-   * 行が加わると、その系統の不足が計算から外れる。`relaxationInfeasible` の `types.size > 1`）が、上から外れる間だけ下げる。
+   * 余り最小の1・2周目とバランスのゲート内外で同じ値になる。同じ系統に別タイプの行が加わるとタイプアメの
+   * 共有の扱いが変わり、緩和は長さについて単調とは限らないので、上から外れる間だけ下げる。
    * 上限に届かない長さが「最大」かどうかは緩和では言えないので、`prefix.low === prefixCeiling` のときだけ最大とみなす
    */
   let prefixCeiling = firstUnmetTargetRow === -1 ? targetRows.length : firstUnmetTargetRow;
@@ -1620,13 +1619,24 @@ function selectFbl01dChoices(input: NormalizedInput): { choices: Candidate[]; op
       let rejected = 0;
       let inconclusive = 0;
       let upperScanProbes = 0;
+      const direct = tryExactUniversalWitness(prefixCandidateRows, input.candyInventory, prefixOptions());
+      if (direct) return { low: high, witness: direct, solved: 1, rejected, inconclusive, upperScanProbes, limits, nextRowRejected: true };
       const prefixDecisionSession = createPrefixDecisionSession(prefixCandidateRows, input.candyInventory, prefixOptions());
       let bestPrefixDecision: ReturnType<typeof solveFeasibilityDecisionForFixedRows> | null = null;
       let bestPrefixDecisionLength = 0;
       if (high > 0) {
-        const result = prefixDecisionSession.canSolvePrefix(high);
+        // 上限で配れれば必ずこの長さの内訳を使う。余り最小で同タイプの行があるときは、
+        // 判定用と内訳用にタイプアメの分け方を2回組み立てず、最初から内訳まで求める。
+        const solveWithSupply = mainSearchItemCompareMode === 'surplusFirst'
+          && new Set(prefixCandidateRows.map(row => row.type)).size < high;
+        const result = solveWithSupply
+          ? solveFeasibilityForFixedRows(prefixCandidateRows, input.candyInventory, prefixOptions())
+          : prefixDecisionSession.canSolvePrefix(high);
         if (result.status === 'feasible') {
           solved++;
+          if ('witness' in result) {
+            return { low: high, witness: result.witness, solved, rejected, inconclusive, upperScanProbes, limits, nextRowRejected: true };
+          }
           bestPrefixDecision = result;
           bestPrefixDecisionLength = high;
           low = high;
@@ -1664,7 +1674,8 @@ function selectFbl01dChoices(input: NormalizedInput): { choices: Candidate[]; op
       const hasSurplusGate = limits.maxRowSurplus !== undefined
         || limits.maxReachedSurplus !== undefined;
       if (hasSurplusGate && inconclusive === 0 && low < prefixCeiling) {
-        for (let length = prefixCeiling; length > low; length--) {
+        // 上限は冒頭で不成立を確認済み。内訳まで求めた場合は判定用キャッシュに残らない。
+        for (let length = prefixCeiling - 1; length > low; length--) {
           const result = prefixDecisionSession.canSolvePrefix(length);
           upperScanProbes++;
           if (result.status === 'feasible') {
@@ -1754,11 +1765,14 @@ function selectFbl01dChoices(input: NormalizedInput): { choices: Candidate[]; op
     const currentBoundaryIndex = boundaryIndex;
     const boundaryPokemon = input.pokemonList[currentBoundaryIndex];
     const targetTotalCandy = targetRows[currentBoundaryIndex]?.totalCandy ?? 0;
-    /**
-     * 境界の探索で確かめる個数の上限。需要の総数を配れないと到達prefixの探索で分かっていれば（`prefixRejectsBoundaryUpper`）、
-     * 需要の総数は確かめない（同じ系統の行が上にいると、判定1回が全行の解き直しになる）
-     */
-    const boundarySearchUpper = prefixRejectsBoundaryUpper ? targetTotalCandy - 1 : targetTotalCandy;
+    // 上位で必ず余る分は境界に回せない。境界と種族を共有する行もあるので、
+    // 共有の判定には境界を含める。境界自体の余りは個数を減らすと変わるため加えない。
+    const demands = [...prefixRows, targetRows[currentBoundaryIndex]];
+    const floors = universalSurplusFloors(demands, input.candyInventory);
+    const required = demands.map((row, i) => i < currentBoundaryIndex && floors[i]
+      ? { ...row, totalCandy: row.totalCandy + floors[i] } : row);
+    const stockUpper = targetTotalCandy - minimumCandyShortfall(required, input.candyInventory);
+    const boundarySearchUpper = Math.min(stockUpper, prefixRejectsBoundaryUpper ? targetTotalCandy - 1 : targetTotalCandy);
     /**
      * アメブの床（境界修正設計書 §9.1.2）。計算機はユーザーが指定したアメブを、余りの都合で減らさない。
      * 境界の行に配る個数は、アメブを使い切る個数（指定の個数を、アメブの残り枠とかけらで縮めた数）より下げない。
@@ -1803,8 +1817,11 @@ function selectFbl01dChoices(input: NormalizedInput): { choices: Candidate[]; op
       lastRawSurplus = rawSurplus;
     };
     const boundaryOptions = () => ({ ...mainOptions(), fallbackWitness: selectedWitness ?? undefined });
+    // 同じ系統が上にいると、独立行用セッションでは配分を決められないので構築自体を省く。
+    const boundaryFamilyInPrefix = prefixRows.some(row => row.candyFamilyKey === boundaryPokemon.candyFamilyKey);
     let independentBoundarySession: ReturnType<typeof createIndependentBoundaryFeasibilitySession> | undefined;
     const getIndependentBoundarySession = (): ReturnType<typeof createIndependentBoundaryFeasibilitySession> => {
+      if (boundaryFamilyInPrefix) return null;
       if (independentBoundarySession === undefined) {
         independentBoundarySession = createIndependentBoundaryFeasibilitySession(prefixRows, input.candyInventory, boundaryOptions());
       }
@@ -1816,7 +1833,7 @@ function selectFbl01dChoices(input: NormalizedInput): { choices: Candidate[]; op
     // 境界のセッションは上の行のブロックを全部作るので重い（同じ系統の行があると1秒を超える）。使うときに作る
     let gatedBoundarySessionCache: ReturnType<typeof createIndependentBoundaryFeasibilitySession> | undefined;
     const getGatedBoundarySession = (): ReturnType<typeof createIndependentBoundaryFeasibilitySession> => {
-      if (gateMaxRowSurplus === undefined) return null;
+      if (boundaryFamilyInPrefix || gateMaxRowSurplus === undefined) return null;
       // 余り最小の1周目は共通の設定の各行の上限が同じなので、設定の同じセッションを2つ作らない
       if (gateMaxRowSurplus === mainSearchMaxRowSurplus) return getIndependentBoundarySession();
       if (gatedBoundarySessionCache === undefined) {
@@ -1852,8 +1869,6 @@ function selectFbl01dChoices(input: NormalizedInput): { choices: Candidate[]; op
     });
     const boundaryDecisionCache = new Map<string, ReturnType<typeof solveFeasibilityDecisionForFixedRows>>();
     const boundarySolveCache = new Map<string, ReturnType<typeof solveFeasibilityForFixedRows>>();
-    /** 境界の行の系統が上の行にいるか */
-    const boundaryFamilyInPrefix = prefixRows.some(row => row.candyFamilyKey === boundaryPokemon.candyFamilyKey);
     /**
      * 境界の行だけで余りを上限以内にできるかの事前チェック（`hasSingleRowSupplyWithinSurplus`）を使えるか。
      * 事前チェックは、境界の行が種族アメを min(在庫, 総数) 使う前提で調べる。上の行に同じ系統の行がいると、境界の行に回る
@@ -1954,45 +1969,43 @@ function selectFbl01dChoices(input: NormalizedInput): { choices: Candidate[]; op
       }
       return advice.surplus || advice.reach ? advice : undefined;
     };
-    /**
-     * 上限の即決。境界の行に需要の上限（かけらで縮めた総数）まで配れるなら、それが各方式の境界の探索の答えになる。
-     * - EXP最大: 境界の Lv+EXP が最大
-     * - バランス: 各行余り0〜2のゲート内で最大（ゲート内の最大を直接求める処理の答え）
-     * - 余り最小: ゲート内・上位の余りを最小のまま最大（上から1個ずつ見る走査の最初の候補）
-     *
-     * セッションを作らずに全行を1回解く。セッションは上の行のブロックを、種族アメの分け方をすべて試して作るので、
-     * 上の行に同じ系統の行があると、キャッシュが無ければ1秒を超える。即決では、同じ系統の行があるときは種族アメを上から使う
-     * 候補が最適と証明できたときだけ採り、証明できなければ今までどおりセッションで探索する。到達prefixの witness も証明できずに
-     * 分け方をすべて試して作った入力では、そのブロックがキャッシュにあってセッションは軽い（ここで全行を分け方をすべて試して
-     * 解き直すと、余りの上限が違うキャッシュのキーでもう一度作ることになり、かえって遅い）。配れないときもセッションで探索する。
-     *
-     * 即決が答えを返せないと先に分かるときは省く:
-     * - 需要の総数を配れないと到達prefixの探索で分かっている（`prefixRejectsBoundaryUpper`）
-     * - 余り最小で、到達prefixの余りの最小が1以上、上の行に同じ系統の行がいて、境界の行はその系統でない。上の行に同じ系統の行が
-     *   いるので即決は証明を要るが、余り最小の証明は全行の余り0を求める。境界の行が上の行と別の系統なら、上の行に回る種族アメは
-     *   変わらず（系統の種族アメ使用 = min(在庫, 需要合計)）、上の行の余りの和は到達prefixの最小より下がらないので、証明は通らない
-     */
+    // 在庫を考慮した上限に届けば、EXP最大ではそれが答え。バランスは各行余り0〜2、
+    // 余り最小ではさらに上位の余りを最小に保てた場合に限る。
+    // 同系統の行があれば、種族アメを上から使う配分で最適性を示せたときだけ確定する。
     const upperLimits: BoundaryLimits = boundarySearchMode === 'legacyImproved'
       ? {}
       : boundarySearchMode === 'surplusGateFirst'
         ? { maxRowSurplus: MAX_ACCEPTABLE_SURPLUS }
         : { maxRowSurplus: MAX_ACCEPTABLE_SURPLUS, maxReachedSurplus: minimumReachedSurplus };
-    const upperCertificateImpossible = boundarySearchMode === 'surplusFirst'
-      && minimumReachedSurplus > 0
-      && hasSharedCandyFamily(prefixRows)
-      && !boundaryFamilyInPrefix;
-    const upperResult = prefixRejectsBoundaryUpper || upperCertificateImpossible
-      ? null
-      : solveFeasibilityForFixedRowsIfTopDownCertified([...prefixRows, boundaryRowForTotal(targetTotalCandy)], input.candyInventory, boundaryFullSolveOptions(upperLimits));
+    // 在庫で縮めた上限でも、上位に同系統があるときは重い全分割より先に上からの配分を試す。
+    const sharedFamily = hasSharedCandyFamily(demands);
+    const tryUpper = !prefixRejectsBoundaryUpper || (stockUpper < targetTotalCandy && sharedFamily);
+    const solveUpper = () => {
+      if (!tryUpper || (stockUpper < boundaryBoostFloor && boundarySearchMode !== 'legacyImproved')) return null;
+      // 境界が別系統なら上位で使う種族アメの総数は変わらない。上位だけでも各行の
+      // 余りの下限を同時に達成できないと分かっていれば、上からの配分は証明を通らない。
+      if (boundarySearchMode === 'surplusFirst' && sharedFamily && !boundaryFamilyInPrefix
+        && minimumReachedSurplus > floors.slice(0, currentBoundaryIndex).reduce((sum, floor) => sum + floor, 0)) return null;
+      const rows = [...prefixRows, boundaryRowForTotal(stockUpper)];
+      const options = boundaryFullSolveOptions(upperLimits);
+      if (stockUpper < targetTotalCandy && boundarySearchMode === 'surplusFirst') {
+        const direct = tryExactUniversalWitness(rows, input.candyInventory, options);
+        if (direct) return { status: 'feasible' as const, witness: direct, stats: emptyFeasibilityStats() };
+      }
+      return solveFeasibilityForFixedRowsIfTopDownCertified(
+        rows, input.candyInventory, options, stockUpper < targetTotalCandy && !boundaryFamilyInPrefix,
+      );
+    };
+    const upperResult = solveUpper();
     if (upperResult) {
       const result = upperResult;
-      rememberBoundarySolve(boundaryCacheKey(targetTotalCandy, upperLimits), result);
+      rememberBoundarySolve(boundaryCacheKey(stockUpper, upperLimits), result);
       if (result.status === 'feasible') {
         foundBoundary = true;
         solvedCandidates++;
         bestWitness = result.witness;
-        bestWitnessTotalCandy = targetTotalCandy;
-        low = targetTotalCandy;
+        bestWitnessTotalCandy = stockUpper;
+        low = stockUpper;
         if (boundarySearchMode === 'legacyImproved') {
           maxFeasibleScope = 'unrestricted';
         } else {
@@ -2003,20 +2016,20 @@ function selectFbl01dChoices(input: NormalizedInput): { choices: Candidate[]; op
           const candidateState = stateForWitness(result.witness, input);
           observeRawSurplusTrend(candidateState.metrics.rawSurplus);
           appendBoundarySearchSample({
-            totalCandy: targetTotalCandy,
+            totalCandy: stockUpper,
             status: 'feasible',
             rawSurplus: candidateState.metrics.rawSurplus,
             normalizedSurplus: candidateState.metrics.normalizedSurplus,
             boundaryLevel: result.witness.boundaryLevel,
             boundaryExpInLevel: result.witness.boundaryExpInLevel,
           });
-          if (boundarySearchMode === 'surplusFirst' && candidateState.metrics.rawSurplus === 0) firstZeroRawSurplusTotalCandy = targetTotalCandy;
+          if (boundarySearchMode === 'surplusFirst' && candidateState.metrics.rawSurplus === 0) firstZeroRawSurplusTotalCandy = stockUpper;
         }
       } else if (result.status === 'inconclusive') {
         supplyInconclusiveCandidates++;
         inconclusiveLowerTotals++;
         stoppedReason = 'inconclusive';
-        appendBoundarySearchSample({ totalCandy: targetTotalCandy, status: 'inconclusive' });
+        appendBoundarySearchSample({ totalCandy: stockUpper, status: 'inconclusive' });
       } else {
         supplyRejectedCandidates++;
       }
@@ -2060,21 +2073,27 @@ function selectFbl01dChoices(input: NormalizedInput): { choices: Candidate[]; op
     if (boundarySearchMode === 'surplusFirst' && !foundBoundary && stoppedReason !== 'inconclusive') {
       // First fix the minimum surplus of the maximum reached prefix, then
       // maximize the final boundary within its independent row-surplus gate.
-      const maximumBoundaryCandy = targetTotalCandy;
-      const gatedUpperResult = getGatedBoundarySession()?.solveMaxBoundaryTotal(
-        boundaryRowForTotal(maximumBoundaryCandy),
-        maximumBoundaryCandy,
+      const limits = {
+        maxRowSurplus: MAX_ACCEPTABLE_SURPLUS,
+        maxReachedSurplus: minimumReachedSurplus,
+      };
+      const upper = boundarySearchUpper;
+      const direct = upper >= boundaryBoostFloor
+        ? tryExactUniversalWitness([...prefixRows, boundaryRowForTotal(upper)], input.candyInventory, boundaryFullSolveOptions(limits))
+        : null;
+      if (direct) {
+        rememberBoundarySolve(boundaryCacheKey(upper, limits), { status: 'feasible', witness: direct, stats: emptyFeasibilityStats() });
+      }
+      const gatedUpperResult = direct ? null : getGatedBoundarySession()?.solveMaxBoundaryTotal(
+        boundaryRowForTotal(targetTotalCandy),
+        targetTotalCandy,
         boundaryRowForTotal,
       );
       const gatedUpper = gatedUpperResult?.status === 'feasible'
-        ? lastOf(gatedUpperResult.witness.rows)?.totalCandy ?? maximumBoundaryCandy
-        : boundarySearchUpper;
+        ? lastOf(gatedUpperResult.witness.rows)?.totalCandy ?? upper
+        : upper;
       for (let total = gatedUpper; total >= boundaryBoostFloor; total--) {
         checkedLowerTotals++;
-        const limits = {
-          maxRowSurplus: MAX_ACCEPTABLE_SURPLUS,
-          maxReachedSurplus: minimumReachedSurplus,
-        };
         const decision = decideBoundaryTotal(total, limits);
         if (decision?.status === 'infeasible') {
           rejectedLowerTotals++;
@@ -2743,6 +2762,19 @@ function calcDiagnosis(pokemon: NormalizedPokemon, line: PokemonPlanLine, usage:
     diagnosis: { byCandyInventory: { level: byCandy.level, expInLevel: byCandy.expInLevel, candyUsed: byCandy.boostUsed + byCandy.normalUsed }, byBoostLimit: { level: byBoost.level, expInLevel: byBoost.expInLevel, candyUsed: byBoost.boostUsed + byBoost.normalUsed }, byDreamShards: { level: byShards.level, expInLevel: byShards.expInLevel, candyUsed: byShards.boostUsed + byShards.normalUsed }, limitingFactor: line.effectiveTargetReached ? null : pickLimitingFactor([{ factor: 'candy', reached: byCandy, isShort: inventoryShortage || unallocatedShortage }, { factor: 'boost', reached: byBoost, isShort: boostShortage }, { factor: 'shards', reached: byShards, isShort: shardsShortage }]), isInventoryShortage: inventoryShortage || unallocatedShortage, isBoostShortage: boostShortage, isShardsShortage: shardsShortage },
   };
 }
+/** 配分確定後の表示用。不足診断では個数指定のかけらとアメブ枠を別々に評価する。
+ * ここでは上位行を配った後のアメブ枠を保ち、かけらの制限だけで使えなかった分を数える。 */
+function shardCarryoverForDisplay(pokemon: NormalizedPokemon, line: PokemonPlanLine, usage: Usage, input: NormalizedInput): number {
+  if (line.candyDemandMet || line.surplusCandyValue <= 0) return 0;
+  const boost = Math.max(0, input.boost.limit - usage.boost);
+  const shards = Math.max(0, input.dreamShards - usage.shards);
+  const supplied = line.totalCandyUnitsUsed + line.surplusCandyValue;
+  const affordable = targetDemandRowForPokemon(pokemon, input, boost, shards).totalCandy;
+  if (affordable >= supplied) return 0;
+  const needed = targetDemandRowForPokemon(pokemon, input, boost).totalCandy;
+  return Math.max(0, Math.min(needed, supplied) - Math.max(affordable, line.totalCandyUnitsUsed));
+}
+
 function consumeInventory(inventory: CandyInventory, pokemon: NormalizedPokemon, line: PokemonPlanLine): void {
   const supply = line.candySupply; const key = speciesKey(pokemon);
   inventory.species[key] = Math.max(0, (inventory.species[key] ?? 0) - supply.species);
@@ -2786,12 +2818,21 @@ function solveLevelPlanBody(rawInput: LevelPlannerInput): LevelPlannerResult {
     const planned = plannedCandyForDisplay(pokemon, input);
     const targetLine = displayLine(pokemon, input, inventory, planned.total, planned.boost, candidate.line.candySupply, candidate.line.totalCandyUnitsUsed);
     const diagnostic = calcDiagnosis(pokemon, candidate.line, snapshot, input);
+    const shardCarryover = shardCarryoverForDisplay(pokemon, candidate.line, snapshot, input);
     const role = boundaryIndex === null || index < boundaryIndex ? 'upper' : index === boundaryIndex ? 'boundary' : 'lower';
     consumeInventory(inventory, pokemon, candidate.line); snapshot = mergeUsage(snapshot, candidate.usage);
     const boostAdvice = role === 'boundary' && optimized.boundaryBoostAdvice?.pokemonId === pokemon.pokemonId
       ? finalBoostAdvice(optimized.boundaryBoostAdvice.advice, candidate.line)
       : undefined;
-    return { pokemonId: pokemon.pokemonId, pokedexId: pokemon.pokedexId, name: pokemon.name, currentLevel: pokemon.currentLevel, currentExpInLevel: pokemon.currentExpInLevel, targetLevel: pokemon.targetLevel, targetExpInLevel: pokemon.targetExpInLevel, targetLine, reachableLine: candidate.line, candyDemandMet: candidate.line.candyDemandMet, shortage: diagnostic.shortage, constraintDiagnosis: diagnostic.diagnosis, role, ...(boostAdvice ? { boostAdvice } : {}) };
+    return {
+      pokemonId: pokemon.pokemonId, pokedexId: pokemon.pokedexId, name: pokemon.name,
+      currentLevel: pokemon.currentLevel, currentExpInLevel: pokemon.currentExpInLevel,
+      targetLevel: pokemon.targetLevel, targetExpInLevel: pokemon.targetExpInLevel,
+      targetLine, reachableLine: candidate.line, candyDemandMet: candidate.line.candyDemandMet,
+      shortage: diagnostic.shortage, constraintDiagnosis: diagnostic.diagnosis, role,
+      ...(shardCarryover ? { shardCarryover } : {}),
+      ...(boostAdvice ? { boostAdvice } : {}),
+    };
   });
   markPhase('renderResults');
   const boostUsed = pokemonResults.reduce((sum, result) => sum + result.reachableLine.boostedCandyUnits, 0);

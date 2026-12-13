@@ -1,36 +1,19 @@
 /**
- * 「全体のLvを伸ばす」。全員のアメブ（とそれで決まる使うアメの数）をまとめて動かし、届かない行を上から順に伸ばす。
- * 設計書 §5（S71・S72）。
- *
- * 1歩ずつ候補を試すのではなく、動かす行（`canAutoAdjustBoost` で機械が動かしてよい行）のアメブをすべて変数にして、
- * モデル（`boostPlan.ts` の `createBoostPlanner`）で一度に求める。
- * 1. 節約するもの（`RAISE_SAVINGS`。アメ節約 → かけら節約）ごとに、アメブの配り方を求める。モデルでも今より到達が
- *    伸びなければ、解かずにその節約するものは伸びないとする
- * 2. 決めたアメブが今と違う行だけ入れ、計算機と同じ評価でプランナー入力を作り、本物のソルバーで1回解いて確かめる
- *    （モデルの予想ではなく、この結果を入れる）。解く前に、アメ在庫の睡眠目標の行の到達が下がらないかを評価で確かめ、
- *    下がるならその原因の行を動かさないことにして求め直す（`loweredStockPins`、S75）
- * 3. 採るのは、到達が良くなった（`compareResults`。上の行から比べるので、上の行の到達点を下げる結果は採らない。
- *    押して Lv が下がることは無い）結果。余り最小は、今が各行余り0〜2（配分方針 §6 のハード制約）を満たしていれば、
- *    結果も満たすこと（`keepsSurplusGate`）
- * 4. 採れなければ直す。モデルは粒度（アイテムの余り）を見ないので、届くとした行がソルバーで数個足りないことがある。
- *    その行の要るアメに足りなかった分を足して（`margins`）求め直す。余りゲートを破ったときは、破ったいちばん上の行に1を
- *    足す。直しは節約するものごとに `RAISE_MAX_REPAIRS` 回まで。直しても採れなければ、その節約するものは伸びない
- * 「届いた」は配分器と同じく、要求したアメを配り終えたか（`candyDemandMet`、配分方針 §6.5）で見る（`isDemandMet`）。
- * 固定した行（`boostLocks`。シンプルを開いている間だけ）のアメブは動かさない。
- * 節約するものはアメ節約・かけら節約の2通りを求め、結果が違えば両方を返す。呼び出し側は、求める節約するもの
- * （`savings`）を分けて呼べる（アメ節約を先に出し、かけら節約は後から求める。同じ `cache` を渡すと、解いた結果とモデルを
- * 使い回す）。`untilRaised` なら、最初に伸びた節約するもので止める（アメ節約で伸びなければかけら節約を求める）。
- * ソルバーを解くのは節約するものごとに1回（直しがあれば最大 `RAISE_MAX_REPAIRS + 1` 回）。時間は1回の呼び出しで
- * `RAISE_TIME_BUDGET_MS`（計算機と同じ30秒）まで（解き始める前に見る。解き終えた結果は採る条件で見る）。
- * 押したときに「LvUp中止」を先に描けるよう、各節約するものの最初に1回、描画へ処理を譲る。
- * ストア・Vue を値で import しない。ストアの関数は `RaiseDeps` で受け取る。
+ * 最適化はアメブの要求だけを動かす。モデル案を通常の計算機で検証し、
+ * 余り最小では追加候補も両タブで共有する。他方針は節約方向別に計算できる。
  */
+import { boostCandidates, refineBoostCandidates, SAMPLE_LIMIT } from "./boostCandidates";
+import { boundedBoostCandidates, canBoundBoosts } from "./boundedBoostCandidates";
+import { zeroSurplusBoosts } from "./zeroSurplusBoosts";
+import { findShardMinimum } from "./shardMinimum";
+import { checkReachCost, chooseSurplus, compareLines, keepsTargets, surplusScore } from "./surplusOptimization";
 import type { CalcRow, EvaluatedRows, SpeciesCandyOverride } from "../../composables/useCalcStore";
 import type { ItemCompareMode, LevelPlannerInput, LevelPlannerResult, PokemonPlanResult, ShortageType, UniversalCandyStock } from "../level-planner/types";
 import { MAX_ACCEPTABLE_SURPLUS, PLANNER_DEADLINE_MS } from "../level-planner/constants";
 import { pokemonResultsById } from "../level-planner/resultIndex";
 import { maxLevel as MAX_LEVEL } from "../pokesleep/tables";
 import { perfInfo } from "../../utils/perf";
+import { candyRemainder } from "../../utils/resultRowDisplay";
 import { boostSlotRemaining, canAutoAdjustBoost, stockReachesTarget, type BoostLocks, type FineTuneBase, type FineTuneDeps } from "./draft";
 import { createBoostPlanner, type BoostPlanner, type RaiseSaving } from "./boostPlan";
 
@@ -58,6 +41,8 @@ export interface RaiseInput {
   boostLocks?: BoostLocks;
   /** `rows` を解いた結果がもうあれば渡す（はじめに解き直さない） */
   initialResult?: LevelPlannerResult;
+  /** 押した時点の下書きを新たに解いたら、プレビューにも同じ結果を渡す */
+  onInitialResult?: (result: LevelPlannerResult) => void;
   solve: SolvePlan;
   /** 求める節約するもの（`RAISE_SAVINGS` の順に並べる）。省くと全部 */
   savings?: readonly RaiseSaving[];
@@ -103,27 +88,25 @@ export interface RaiseOption {
 }
 
 export type RaiseOutcome =
-  /** 伸びた。`options` は結果の違う通りごと（`RAISE_SAVINGS` の順。はじめは先頭を入れる） */
+  /** 到達が伸びた案、または全員達成時の節約案（変更なしを含む）。 */
   | { kind: "raised"; options: readonly RaiseOption[] }
-  /** はじめから全員が目標Lvに届いている */
-  | { kind: "allReached" }
   /**
    * どの節約するもので求めても伸びなかった。`limitingFactor` は先頭の届かない行を止めているもの。
    * `surplusGated` は、到達が伸びる結果があったのに余り最小の余りゲート（各行余り0〜2、S69）で捨てたとき
    * （配分方針をバランス・EXP最大にすると伸ばせることがある）
    */
-  | { kind: "unchanged"; limitingFactor: ShortageType | null; surplusGated?: true }
+  | { kind: "unchanged"; limitingFactor: ShortageType | null; surplusGated?: true; timedOut?: true }
   /** アメブなしのスロット・計算できる行が無い */
   | { kind: "unavailable" }
   | { kind: "cancelled" };
 
 /**
- * 解かずに確かに分かる「全体のLvを伸ばす」の見込み（`checkRaise`）。`possible` は、押してみないと分からない
+ * 解かずに確かに分かる「最適化」の見込み（`checkRaise`）。`possible` は、押してみないと分からない
  * （モデルでの判断は見込みに使わない。設計書 §5.2）。ほかは押しても `raiseLevels` が同じ結果を返す。
  */
 export type RaiseCheck =
   | { kind: "possible" }
-  | Extract<RaiseOutcome, { kind: "allReached" | "unchanged" | "unavailable" }>;
+  | Extract<RaiseOutcome, { kind: "unchanged" | "unavailable" }>;
 
 /** 伸ばす前 → 後 */
 export interface BeforeAfter<T> {
@@ -132,7 +115,7 @@ export interface BeforeAfter<T> {
 }
 
 /**
- * 「全体のLvを伸ばす」で変わった1行。値はどれも結果・評価そのもの（誰の分が誰へ回ったかは、ソルバーが上から順に
+ * 「最適化」で変わった1行。値はどれも結果・評価そのもの（誰の分が誰へ回ったかは、ソルバーが上から順に
  * 配るので決まらない。減った行が出した側、増えた行が受け取った側）。
  */
 export interface RaiseRowChange {
@@ -172,6 +155,12 @@ export interface RaiseReport {
   universalRemaining: BeforeAfter<UniversalCandyStock>;
   /** 全員の使ったアメ（アメ合計の和）。アメ節約・かけら節約を見比べるのに使う */
   candyUsed: BeforeAfter<number>;
+  /** 表示用は全行の合計。候補の比較に使う範囲とは区別する。 */
+  surplus?: BeforeAfter<number>;
+  carryover?: BeforeAfter<number>;
+  unchangedResource?: RaiseSaving;
+  timedOut?: boolean;
+  outsideGate?: boolean;
 }
 
 /**
@@ -194,7 +183,7 @@ export function raiseHeadline(report: RaiseReport): RaiseHeadline {
 }
 
 /** 伸ばす前と後の点（行一覧・評価・結果）から、変わった行と残りの増減を出す */
-function raiseReport(base: Pick<FineTuneBase, "boostLimit">, before: Point, after: Point): RaiseReport {
+function raiseReport(base: Pick<FineTuneBase, "boostLimit">, before: Point, after: Point, showSurplus = false): RaiseReport {
   const rows: RaiseRowChange[] = [];
   let lead: RaiseReport["lead"] = null;
   for (const row of after.rows) {
@@ -216,9 +205,13 @@ function raiseReport(base: Pick<FineTuneBase, "boostLimit">, before: Point, afte
     const changed = [change.boost, change.candy, change.shards, change.level, change.expLeft].some((v) => v.before !== v.after);
     if (changed) rows.push(change);
   }
+  const from = totalRemainder(before.result);
+  const to = totalRemainder(after.result);
   return {
     rows,
     lead,
+    ...(showSurplus ? { surplus: { before: from.surplus, after: to.surplus } } : {}),
+    ...(from.carryover || to.carryover ? { carryover: { before: from.carryover, after: to.carryover } } : {}),
     boostRemaining: { before: boostSlotRemaining(base, before.evaluated), after: boostSlotRemaining(base, after.evaluated) },
     shardsRemaining: { before: before.result.summary.dreamShardsRemaining, after: after.result.summary.dreamShardsRemaining },
     universalRemaining: { before: before.result.summary.universalCandyRemaining, after: after.result.summary.universalCandyRemaining },
@@ -231,7 +224,7 @@ function raiseReport(base: Pick<FineTuneBase, "boostLimit">, before: Point, afte
  * 合わせる。上限は解き始める前に見るので、解いている途中の1回はソルバーの締切まで続くことがある（止めたいときは取り消す）
  */
 export const RAISE_TIME_BUDGET_MS = PLANNER_DEADLINE_MS;
-/** 直しの上限（節約するものごと）。ソルバーを解くのは最大 `RAISE_MAX_REPAIRS + 1` 回 */
+/** モデルの直しの上限（節約するものごと）。追加探索を除き最大 `RAISE_MAX_REPAIRS + 1` 回 */
 export const RAISE_MAX_REPAIRS = 2;
 
 interface Point {
@@ -244,6 +237,16 @@ interface Point {
 
 function pointOf(rows: readonly CalcRow[], evaluated: EvaluatedRows, result: LevelPlannerResult): Point {
   return { rows, evaluated, result, resultById: pokemonResultsById(result) };
+}
+
+function totalRemainder(result: LevelPlannerResult) {
+  const total = { surplus: 0, carryover: 0 };
+  for (const row of result.pokemonResults) {
+    const { surplus, carryover } = candyRemainder(row);
+    total.surplus += surplus;
+    total.carryover += carryover;
+  }
+  return total;
 }
 
 /** 全員の使ったアメ（アメ合計の和） */
@@ -269,14 +272,6 @@ function surplusGateBreakers(point: Point): string[] {
 }
 
 /**
- * 余り最小で、候補が各行余り0〜2（配分方針 §6 のハード制約）を保つか。今が満たしていれば候補も満たすこと、
- * 今が満たしていなければ問わない（ソルバーがバランスへ切り替えた結果など。満たさないことを理由に伸ばすのを止めない）
- */
-function keepsSurplusGate(candidate: Point, current: Point): boolean {
-  return surplusGateBreakers(current).length > 0 || surplusGateBreakers(candidate).length === 0;
-}
-
-/**
  * 上の行から到達点を比べ（`compareLines`）、最初に違う行で決める。a が良ければ正、悪ければ負、同じなら 0。
  * 到達 prefix の数 → 境界の Lv+EXP → 境界より下の行、の順に比べるのと同じ。どちらかの結果に無い行は飛ばす。
  */
@@ -299,21 +294,6 @@ function compareReach(am: ReadonlyMap<string, PokemonPlanResult>, bm: ReadonlyMa
 /** 到達点のあとEXP（操作パネルと同じく、Lv70・0 のときは出さない） */
 function expLeftOf(line: PokemonPlanResult["reachableLine"]): number | null {
   return line.level < MAX_LEVEL && line.expToNextLevel > 0 ? line.expToNextLevel : null;
-}
-
-/**
- * 1行の到達点を比べる（`compareResults` の1行分）。a が良ければ正、悪ければ負、同じなら 0。
- * - 両方で届いた行（`isDemandMet`）は同じ。届いた点は、アメの刻みで目標を少し越えた分だけ違うことがあり、越えた分を良しと
- *   すると、上の届いた行の端数のために下の行の到達点を下げる配り方を採ってしまう。アメの個数を指定した行がアメブ枠で削られて
- *   到達点が違うときも、配分器と同じく同じとみなす
- * - 片方だけ届いた行は、届いた方が良い（枠で削られた個数指定の行は、届いていても到達Lvが低いことがある）
- * - どちらも届かない行は Lv、同じなら Lv 内の EXP
- */
-function compareLines(a: PokemonPlanResult["reachableLine"], b: PokemonPlanResult["reachableLine"]): number {
-  if (a.candyDemandMet && b.candyDemandMet) return 0;
-  if (a.candyDemandMet !== b.candyDemandMet) return a.candyDemandMet ? 1 : -1;
-  if (a.level !== b.level) return a.level - b.level;
-  return a.expInLevel - b.expInLevel;
 }
 
 /**
@@ -374,21 +354,16 @@ function firstOf(point: Point, pred: (res: PokemonPlanResult) => boolean): Pokem
 /** 届かない行（`isDemandMet` でない行）が無いか */
 const allDemandMet = (point: Point): boolean => firstOf(point, (res) => !isDemandMet(res)) === undefined;
 
-/**
- * 届かない行が無いときの結果。全員が到達点にも届いていれば `allReached`。アメの個数を指定した行がアメブ枠で削られて
- * 到達点に届かない（`effectiveTargetReached` が false）ときは、表では届いていないので、その行を止めているもの
- * （アメブ枠）を添えて `unchanged` にする（届いた行へ枠は回さないので、押しても伸びない）
- */
-function settledOutcome(point: Point): Extract<RaiseOutcome, { kind: "allReached" | "unchanged" }> {
-  const short = firstOf(point, (res) => !res.reachableLine.effectiveTargetReached);
-  return short === undefined ? { kind: "allReached" } : { kind: "unchanged", limitingFactor: short.constraintDiagnosis.limitingFactor };
+/** 個数指定でアメブ枠が足りないと、個数を配り終えても到達点に届かない。 */
+function unmetTarget(point: Point): PokemonPlanResult | undefined {
+  return firstOf(point, (res) => !res.reachableLine.effectiveTargetReached);
 }
 
 /**
- * 今の行一覧とその結果から、ソルバーもモデルも使わずに「全体のLvを伸ばす」の見込みを出す（設計書 §5.2）。
- * 動かす行が無ければ `unchanged`（押しても伸びない）、あれば `possible`。モデルで伸びるかは見込みに使わない
+ * 今の行一覧とその結果から、ソルバーもモデルも使わずに「最適化」の見込みを出す（設計書 §5.2）。
+ * 全員達成なら比較用に `possible`。未達で動かす行が無ければ `unchanged`（押しても伸びない）、あれば `possible`。モデルで伸びるかは見込みに使わない
  * （モデルはアイテムの粒度・動かさない行の予算の変化を見ないので、外れて「伸ばせるのに押せない見た目」になりうる。Q31）。
- * モデルで伸びないときは、押すと `raiseLevels` が解かずにすぐ `unchanged` を返す。
+ * 余り最小ではモデル案がなくても追加の候補を調べる。
  */
 export function checkRaise(input: {
   rows: readonly CalcRow[];
@@ -400,12 +375,16 @@ export function checkRaise(input: {
   const plannerInput = evaluated.plannerInput;
   if (plannerInput === null || plannerInput.boost.kind === "none") return { kind: "unavailable" };
   const point = pointOf(rows, evaluated, result);
-  if (allDemandMet(point)) return settledOutcome(point);
+  if (allDemandMet(point)) {
+    const short = unmetTarget(point);
+    if (short && (plannerInput.options?.itemCompareMode ?? "surplusFirst") === "surplusFirst" && variableIdsOf(rows, evaluated, input.boostLocks ?? {}).size > 0) return { kind: "possible" };
+    return short === undefined ? { kind: "possible" } : { kind: "unchanged", limitingFactor: short.constraintDiagnosis.limitingFactor };
+  }
   if (variableIdsOf(rows, evaluated, input.boostLocks ?? {}).size > 0) return { kind: "possible" };
   return { kind: "unchanged", limitingFactor: limitingFactorOf(point) };
 }
 
-/** 描画へ処理を譲る（「LvUp中止」を先に描くため） */
+/** 描画へ処理を譲る（「最適化中止」を先に描くため） */
 const yieldToUi = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 0));
 
 export async function raiseLevels(input: RaiseInput): Promise<RaiseOutcome> {
@@ -437,7 +416,12 @@ export async function raiseLevels(input: RaiseInput): Promise<RaiseOutcome> {
   const initialResult = input.initialResult ?? await solve(plannerInput);
   const initial = pointOf(input.rows, evaluated, initialResult);
   if (cancelled()) return { kind: "cancelled" };
-  if (allDemandMet(initial)) return settledOutcome(initial);
+  if (input.initialResult === undefined) input.onInitialResult?.(initialResult);
+  const optimize = allDemandMet(initial) && (mode !== "surplusFirst" || !unmetTarget(initial));
+  if (optimize) {
+    const short = unmetTarget(initial);
+    if (short !== undefined) return { kind: "unchanged", limitingFactor: short.constraintDiagnosis.limitingFactor };
+  }
   // モデルは節約するもの・直し・呼び出しをまたいで使い回す（到達の決め方は同じ直しの個数なら1回だけ求める）。
   // 今の結果は同じプランナーへの入力を解いたものなので、キーは動かす行と入力で足りる
   const allVariableIds = variableIdsOf(input.rows, evaluated, boostLocks);
@@ -470,9 +454,16 @@ export async function raiseLevels(input: RaiseInput): Promise<RaiseOutcome> {
   const pinned = new Set<string>();
   /** 到達が伸びる結果を余りゲートで捨てたか（節約するものをまたいで見る。伸びなかったときの理由に使う） */
   let surplusGated = false;
+  let timedOut = false;
+  const budgetExceeded = () => {
+    if (now() - startedAt > budget) timedOut = true;
+    return timedOut;
+  };
+  const seeds: ReadonlyMap<string, number>[] = [];
+  const modelPoints: Point[] = [];
 
-  /** 節約するもの1つで、アメブを求めてソルバーで確かめる（直しは `RAISE_MAX_REPAIRS` 回まで）。伸びなければ null */
-  const raiseWith = async (saving: RaiseSaving): Promise<Point | null | "cancelled"> => {
+  /** 節約するもの1つで、アメブを求めてソルバーで確かめる。伸びなければ null、時間切れはタブごとに区別する。 */
+  const raiseWith = async (saving: RaiseSaving): Promise<Point | null | "cancelled" | "timeout"> => {
     await yieldToUi();
     const margins = new Map<string, number>();
     let modelMs = 0;
@@ -492,6 +483,7 @@ export async function raiseLevels(input: RaiseInput): Promise<RaiseOutcome> {
       modelMs += now() - modelStart;
       if (plan.kind === "none") return finish(null, "none");
 
+      if (mode === "surplusFirst") seeds.push(plan.boosts);
       const rows = withPlannedBoosts(plan.boosts);
       // どの行も今のアメブのまま（モデルの伸びが、今のアメブで出せる分だけ）なら、はじめと同じ入力なので解かない
       if (rows.every((row, i) => row === input.rows[i])) return finish(null, "unchanged");
@@ -507,14 +499,20 @@ export async function raiseLevels(input: RaiseInput): Promise<RaiseOutcome> {
       }
       // 時間の上限は解き始める前に見る（モデルは軽いので、重いのはソルバーだけ）。解いている間に超えても、解き終えた結果は
       // 採る条件で見る（捨てても待ち時間は戻らない）。超えたあとは直しを始めない
-      if (now() - startedAt > budget) return finish(null, "timeout");
+      if (budgetExceeded()) return finish("timeout", "timeout");
       const result = await solve(next.plannerInput);
       solves += 1;
       if (cancelled()) return "cancelled";
       const candidate = pointOf(rows, next, result);
+      if (mode === "surplusFirst") modelPoints.push(candidate);
 
-      const improved = compareReach(candidate.resultById, initial.resultById, initial.rows) > 0;
-      const keepsGate = mode !== "surplusFirst" || keepsSurplusGate(candidate, initial);
+      // 全員達成時は、全員の目標を維持して選んだ資源が実際に減る案だけを採用する。
+      const improved = optimize
+        ? allDemandMet(candidate) && unmetTarget(candidate) === undefined && (saving === "candy"
+          ? candyUsedOf(candidate) < candyUsedOf(initial)
+          : candidate.result.summary.dreamShardsRemaining > initial.result.summary.dreamShardsRemaining)
+        : compareReach(candidate.resultById, initial.resultById, initial.rows) > 0;
+      const keepsGate = mode !== "surplusFirst" || surplusGateBreakers(candidate).length === 0;
       if (improved && keepsGate) return finish(candidate, "raised");
       if (improved) surplusGated = true;
       if (repairs >= RAISE_MAX_REPAIRS) return finish(null, "repairLimit");
@@ -540,17 +538,179 @@ export async function raiseLevels(input: RaiseInput): Promise<RaiseOutcome> {
     }
   };
 
+  if (mode === "surplusFirst") {
+    // 両方向のモデル案を先に検証し、残り時間でアイテムの粒度と固定行の影響を調べる。
+    for (const saving of RAISE_SAVINGS) {
+      if (await raiseWith(saving) === "cancelled" || cancelled()) return { kind: "cancelled" };
+    }
+    const seen = new Set([plannerInputKey]);
+    const start = { rows: initial.rows, result: initialResult, score: surplusScore(plannerInput, initial.resultById) };
+    const pool = start.score.valid ? [start] : [];
+    function collect(point: Point, key: string) {
+      const plan = point.evaluated.plannerInput!;
+      if (seen.has(key)) return;
+      seen.add(key);
+      const score = surplusScore(plan, point.resultById);
+      const diff = compareReach(point.resultById, initial.resultById, initial.rows);
+      if (!score.valid && diff > 0) surplusGated = true;
+      if (!score.valid || diff < 0 || !keepsTargets(start.score, score)) return;
+      pool.push({ rows: point.rows, result: point.result, score });
+    }
+    for (const point of modelPoints) collect(point, JSON.stringify(point.evaluated.plannerInput));
+    const axes = [...allVariableIds].map((id) => {
+      const row = evaluated.byId.get(id)!;
+      return {
+        id,
+        max: Math.min(row.fullBoost, plannerInput.boost.limit),
+        current: row.effectiveBoost,
+        stockGap: row.candyNeed - (row.stockCandyAvailable ?? 0),
+      };
+    });
+    // かけらがゼロならアメブの再配分だけでは育成できない。
+    const { vectors, sampled, grid } = boostCandidates(plannerInput.dreamShards === 0 ? [] : axes, plannerInput.boost.limit, seeds);
+    const noSleep = !input.rows.some(r => r.sleepTargetMode !== undefined);
+    const bounded = grid && noSleep && canBoundBoosts(plannerInput, axes)
+      ? boundedBoostCandidates(plannerInput, axes, grid, start.score, pool) : undefined;
+    // 全員達成済みで各タブの最少消費案が余り0なら、8割の許容範囲でもその案が勝つ。
+    // 両方でそれより多く消費する案は、最少消費案が変わるまで配分を解かなくてよい。
+    const zero = pool.filter(p => p.score.boundary < 0 && p.score.surplus === 0);
+    const minCandy = Math.min(...zero.map(p => p.score.candy));
+    const minShards = Math.min(...zero.map(p => p.score.shards));
+    // 通常計算で確認した余り0の案があれば、同じ未達行でそれより低いLv・EXPの案は
+    // 許容幅内でも勝てない。さらに進む案が後で見つかっても、低い案から先に許容幅を外れる。
+    const reach = pool.reduce((best, { score }) => {
+      if (score.surplus !== 0) return best;
+      if (score.prefix !== best.prefix) return score.prefix > best.prefix ? score : best;
+      if (score.prefix === score.lines.length) return best;
+      return compareLines(score.lines[score.prefix]!, best.lines[best.prefix]!) > 0 ? score : best;
+    }, start.score);
+    const deferred: number[][] = [];
+    const extra: number[][] = [];
+    const estimates: number[][] = [];
+    const provisional = () => RAISE_SAVINGS.map(saving => chooseSurplus(start, pool, saving) ?? start);
+    let evaluatedCount = 0;
+    let lastYield = performance.now();
+    // 全要求の表を作れない規模でも、在庫と枠を使い切った場合は下限を試せる。
+    const minimum = sampled && !grid && noSleep && !timedOut && axes.length === plannerInput.pokemonList.length
+      ? await findShardMinimum(plannerInput, initialResult, async () => {
+        if (performance.now() - lastYield >= 50) {
+          await yieldToUi();
+          lastYield = performance.now();
+        }
+        return !cancelled() && !budgetExceeded();
+      }) : undefined;
+    if (cancelled()) return { kind: "cancelled" };
+    const proposal = minimum ? [axes.map(a => minimum.boosts.get(a.id)!)] : [];
+    const atMinimum = () => minimum && pool.some(({ score, result }) =>
+      score.prefix === start.score.prefix && score.level === start.score.level && score.exp === start.score.exp
+      && score.surplus === 0 && score.candy === start.score.candy && score.shards === minimum.shards
+      && result.pokemonResults.every(p => p.reachableLine.boostedCandyUnits === minimum.boosts.get(p.pokemonId)));
+    // 初回の探索で再評価が必要になった保留案は、追加案が時間枠を使う前に調べる。
+    // 追加案で初めて最少消費が更新された場合に限り、後の周で保留を解く。
+    for (const batch of bounded ? [bounded] : [proposal, vectors, deferred, extra, deferred]) {
+      if (timedOut || atMinimum()) break;
+      if (batch === deferred && (!deferred.length ||
+        !pool.some(p => p.score.candy < minCandy || p.score.shards < minShards))) continue;
+      if (batch === extra) {
+        const reserved = evaluatedCount + deferred.length;
+        if (!sampled || reserved >= SAMPLE_LIMIT || budgetExceeded()) continue;
+        const best = provisional();
+        if (grid) estimates.push(...zeroSurplusBoosts(plannerInput, axes, grid, best[0].result.pokemonResults));
+        if (cancelled()) return { kind: "cancelled" };
+        let searchNearby = true;
+        // 到達を伸ばすモデル案がなければ、未達行以降の設定を保ち、達成済みの行間で
+        // かけらを節約する。局所的な枠移動では探せない大きな移動も1案で検証できる。
+        if (!seeds.length && start.score.surplus === 0
+          && start.score.prefix >= 2 && start.score.prefix < start.score.lines.length) {
+          const fixed = new Set([...pinned, ...plannerInput.pokemonList.slice(start.score.prefix).map(p => p.pokemonId)]);
+          const plan = plannerFor(fixed).planner.plan("currentShards");
+          if (plan.kind === "plan") {
+            estimates.unshift(axes.map(a => plan.boosts.get(a.id) ?? a.current));
+            searchNearby = false;
+          }
+        }
+        const nearby = searchNearby ? [...new Set(best.map(p => p.result.pokemonResults))] : [];
+        const complete = best.every(p => p.score.boundary < 0);
+        extra.push(...refineBoostCandidates(axes, plannerInput.boost.limit, nearby, vectors, reserved, estimates, complete));
+      }
+      for (const values of batch) {
+        // 配分を解かずに候補を続けて除く間も、中止操作を受け付ける。
+        if (performance.now() - lastYield >= 50) {
+          await yieldToUi();
+          lastYield = performance.now();
+        }
+        if (cancelled()) return { kind: "cancelled" };
+        if (budgetExceeded()) break;
+        if (!values) continue;
+        if (sampled && evaluatedCount >= SAMPLE_LIMIT) break;
+        // 全員達成・余り0になっても、消費や変更行数を減らせる見積もり案は検証する。
+        if (batch === extra && !estimates.includes(values)
+          && provisional().every(p => p.score.boundary < 0 && p.score.surplus === 0)) continue;
+        const boosts = new Map(axes.map((axis, i) => [axis.id, values[i]!] as const));
+        const rows = withPlannedBoosts(boosts);
+        if (rows.every((r, i) => r === input.rows[i])) continue;
+        const next = deps.evaluateRows(rows, speciesCandy);
+        if (!next.plannerInput || loweredStockPins(evaluated, next, allVariableIds) !== null) continue;
+        const key = JSON.stringify(next.plannerInput);
+        if (seen.has(key)) continue;
+        const cost = bounded || batch === proposal ? "unknown" : checkReachCost(next.plannerInput, reach);
+        if (cost === "impossible") continue;
+        // 全員達成・余り0の初期案に対し、どちらの資源も減らない案は両タブで勝てない。
+        // 消費も同じなら、Lv上限で余り0の行数を増やせる場合だけ調べる。
+        const baseScore = start.score;
+        if (cost !== "unknown" && baseScore.boundary < 0 && baseScore.surplus === 0
+          && cost.candy >= baseScore.candy && cost.shards >= baseScore.shards
+          && (cost.candy > baseScore.candy || cost.shards > baseScore.shards || cost.maxLevelCount <= baseScore.maxZero)) continue;
+        if (batch === vectors && cost !== "unknown" && cost.candy > minCandy && cost.shards > minShards) {
+          deferred.push(values);
+          continue;
+        }
+        // 行の再評価と在庫の確認中に期限を過ぎた場合も、新しい計算を始めない。
+        if (budgetExceeded()) break;
+        evaluatedCount++;
+        const result = await solve(next.plannerInput);
+        if (cancelled()) return { kind: "cancelled" };
+        collect(pointOf(rows, next, result), key);
+      }
+      if (batch === deferred) deferred.length = 0;
+    }
+    const options = (input.savings ?? RAISE_SAVINGS).map((saving): RaiseOption => {
+      const selected = chooseSurplus(start, pool, saving) ?? start;
+      const { rows, result } = selected;
+      const point = selected === start ? initial : pointOf(rows, deps.evaluateRows(rows, speciesCandy), result);
+      const report = raiseReport(base, initial, point, true);
+      if (optimize && selected !== start && selected.score[saving] === start.score[saving]) {
+        report.unchangedResource = saving;
+      }
+      report.timedOut = timedOut;
+      report.outsideGate = !selected.score.valid;
+      return { savings: [saving], rows, result, report };
+    });
+    if (optimize || timedOut || options.some(o => o.rows !== initial.rows)) return { kind: "raised", options };
+    const limitingFactor = unmetTarget(initial)?.constraintDiagnosis.limitingFactor ?? limitingFactorOf(initial);
+    return surplusGated ? { kind: "unchanged", limitingFactor, surplusGated: true } : { kind: "unchanged", limitingFactor };
+  }
+
   let options: RaiseOption[] = [];
   for (const saving of input.savings ?? RAISE_SAVINGS) {
     const raised = await raiseWith(saving);
     if (raised === "cancelled" || cancelled()) return { kind: "cancelled" };
-    if (raised === null) continue;
+    if (optimize) {
+      // 節約できない側も現在の配分で比較できるよう、両タブを独立に残す。
+      const point = raised === "timeout" ? initial : raised ?? initial;
+      const report = raiseReport(base, initial, point);
+      if (raised === "timeout") report.timedOut = true;
+      options.push({ savings: [saving], rows: point.rows, result: point.result, report });
+      continue;
+    }
+    if (raised === null || raised === "timeout") continue;
     options = mergeRaiseOptions(options, [
       { savings: [saving], rows: raised.rows, result: raised.result, report: raiseReport(base, initial, raised) },
     ]);
     if (input.untilRaised === true) break;
   }
   if (options.length > 0) return { kind: "raised", options };
+  if (timedOut) return { kind: "unchanged", limitingFactor: null, timedOut: true };
   const limitingFactor = limitingFactorOf(initial);
   return surplusGated ? { kind: "unchanged", limitingFactor, surplusGated: true } : { kind: "unchanged", limitingFactor };
 }
@@ -570,7 +730,7 @@ export function mergeRaiseOptions(options: readonly RaiseOption[], added: readon
   return merged;
 }
 
-/** 2つの行一覧が同じか（「全体のLvを伸ばす」はアメブだけを変えるので、行ごとの中身で比べる） */
+/** 2つの行一覧が同じか（「最適化」はアメブだけを変えるので、行ごとの中身で比べる） */
 function isSameBoosts(a: readonly CalcRow[], b: readonly CalcRow[]): boolean {
   return a.length === b.length && a.every((row, i) => row === b[i] || JSON.stringify(row) === JSON.stringify(b[i]));
 }

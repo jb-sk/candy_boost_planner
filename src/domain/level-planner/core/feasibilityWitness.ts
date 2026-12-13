@@ -1,7 +1,9 @@
+import { usageKeyFor } from './usageKey';
+import { minimumCandyShortfall, universalSurplusFloors } from '../minimumCandyShortfall';
 import { CANDY_VALUES } from '../constants';
 import { isCandyFamilyKey } from '../../pokesleep/candy-family';
 import { refineExactSupply } from './exactSupplyRefine';
-import { addItemPriority, compareItemPriority, emptyItemPriority, itemCountsFromPriority, itemPriorityOf } from './itemPriority';
+import { addItemPriority, compareItemPriority, emptyItemPriority, ITEM_SCORE_WEIGHTS, itemScoreOf, itemCountsFromPriority, itemPriorityOf } from './itemPriority';
 import { compareRowSurplusGate } from './surplusGate';
 import type { ItemPriorityTuple } from './itemPriority';
 import { lastOf } from '../../../utils/lastOf';
@@ -459,16 +461,59 @@ function singleTypeKey<T extends ResourceState>(states: T[]): string | null {
   return [...keys][0] ?? '';
 }
 
+function sortSingleTypeStates<T extends ResourceState>(states: T[], type: string): T[] {
+  return states.sort((a, b) => {
+    const typeS = (a.typeS[type] ?? 0) - (b.typeS[type] ?? 0);
+    const typeM = (a.typeM[type] ?? 0) - (b.typeM[type] ?? 0);
+    return typeS || typeM || (a.universalM - b.universalM) || (a.universalL - b.universalL) || (a.universalS - b.universalS);
+  });
+}
+
 function pruneSingleTypeResourceStates<T extends ResourceState>(states: T[], type: string, context?: SolverContext): T[] {
   const exact = new Map<string, T>();
+  let minValue = Infinity;
+  let maxValue = 0;
   for (const state of states) {
     if (context) checkpoint(context);
     // singleTypeKey() has already proved that no other type dimension exists.
     // Avoid rebuilding/sorting type entry arrays and JSON-stringifying an
     // object for every state in the hot streaming-prune path.
-    const key = `${state.typeS[type] ?? 0}|${state.typeM[type] ?? 0}|${state.universalS}|${state.universalM}|${state.universalL}`;
+    const typeS = state.typeS[type] ?? 0;
+    const typeM = state.typeM[type] ?? 0;
+    const value = typeS * CANDY_VALUES.type.s + typeM * CANDY_VALUES.type.m + universalValue(state);
+    minValue = Math.min(minValue, value);
+    maxValue = Math.max(maxValue, value);
+    const key = `${typeS}|${typeM}|${state.universalS}|${state.universalM}|${state.universalL}`;
     const previous = exact.get(key);
     if (!previous || qualityGreater(state.quality, previous.quality, context)) exact.set(key, state);
+  }
+
+  // 全種類の使用数が同じか少ない別案は、必ず1個以上少なく使う。
+  // 価値の幅が最小単価2個分未満なら、Sを1個減らした2通りだけを調べれば十分。
+  // 通常処理が並べ替えを省く大規模な集合では、同点時の順序を保つため使わない。
+  const singleLimit = Math.min(2 * CANDY_VALUES.universal.s, 2 * CANDY_VALUES.type.s,
+    CANDY_VALUES.universal.m, CANDY_VALUES.universal.l, CANDY_VALUES.type.m);
+  const spread = maxValue - minValue;
+  if (exact.size <= SINGLE_TYPE_SPARSE_PRUNE_MAX_STATES && Number.isSafeInteger(maxValue) && spread < singleLimit) {
+    if (spread < Math.min(CANDY_VALUES.type.s, CANDY_VALUES.universal.s)) {
+      return sortSingleTypeStates([...exact.values()], type);
+    }
+    const kept: T[] = [];
+    for (const state of exact.values()) {
+      if (context) checkpoint(context);
+      const typeS = state.typeS[type] ?? 0;
+      const typeM = state.typeM[type] ?? 0;
+      if (typeS && spread >= CANDY_VALUES.type.s) {
+        const other = exact.get(`${typeS - 1}|${typeM}|${state.universalS}|${state.universalM}|${state.universalL}`);
+        if (other && qualityAtLeast(other.quality, state.quality, context)) continue;
+      }
+      if (state.universalS && spread >= CANDY_VALUES.universal.s) {
+        const other = exact.get(`${typeS}|${typeM}|${state.universalS - 1}|${state.universalM}|${state.universalL}`);
+        if (other && qualityAtLeast(other.quality, state.quality, context)) continue;
+      }
+      kept.push(state);
+    }
+    return sortSingleTypeStates(kept, type);
   }
 
   const byMediumLarge = new Map<string, T[]>();
@@ -562,11 +607,7 @@ function pruneSingleTypeResourceStates<T extends ResourceState>(states: T[], typ
   };
 
   const result: T[] = [];
-  for (const state of unique.sort((a, b) => {
-    const typeS = (a.typeS[type] ?? 0) - (b.typeS[type] ?? 0);
-    const typeM = (a.typeM[type] ?? 0) - (b.typeM[type] ?? 0);
-    return typeS || typeM || (a.universalM - b.universalM) || (a.universalL - b.universalL) || (a.universalS - b.universalS);
-  })) {
+  for (const state of sortSingleTypeStates(unique, type)) {
     if (context) checkpoint(context);
     if (!queryDominated(state)) {
       result.push(state);
@@ -634,18 +675,12 @@ function decisionBlockDominates(a: BlockState, b: BlockState, context?: SolverCo
     || qualityGreater(a.quality, b.quality, context);
 }
 
-function blockStateKey(state: BlockState): string {
+function blockStateKey(state: Pick<BlockState, 'universalS' | 'universalM' | 'universalL'>): string {
   return `${state.universalS}|${state.universalM}|${state.universalL}`;
 }
 
 function blockStateMediumLargeKey(state: BlockState): string {
   return `${state.universalM}|${state.universalL}`;
-}
-
-function keepBestExactBlockState(map: Map<string, BlockState>, state: BlockState, mode?: SolverItemCompareMode): void {
-  const key = blockStateKey(state);
-  const previous = map.get(key);
-  if (!previous || compareQuality(state.quality, previous.quality, mode) > 0) map.set(key, state);
 }
 
 function keepBestBlockState(map: Map<string, BlockState>, state: BlockState, context: SolverContext): void {
@@ -654,16 +689,11 @@ function keepBestBlockState(map: Map<string, BlockState>, state: BlockState, con
   if (!previous || qualityGreater(state.quality, previous.quality, context)) map.set(key, state);
 }
 
-function pruneBlockStates(states: BlockState[], context?: SolverContext): BlockState[] {
-  const exact = new Map<string, BlockState>();
-  for (const state of states) {
-    if (context) checkpoint(context);
-    if (context) keepBestBlockState(exact, state, context);
-    else keepBestExactBlockState(exact, state, undefined);
-  }
+/** 呼び出し側が万能S・M・Lの使用数ごとに最良の1案を残した後で、使用数の異なる案を比べる。 */
+function pruneDistinctBlockStates(states: Iterable<BlockState>, context: SolverContext): BlockState[] {
   const byMediumLarge = new Map<string, BlockState[]>();
-  for (const state of exact.values()) {
-    if (context) checkpoint(context);
+  for (const state of states) {
+    checkpoint(context);
     const key = blockStateMediumLargeKey(state);
     const list = byMediumLarge.get(key);
     if (list) list.push(state);
@@ -674,7 +704,7 @@ function pruneBlockStates(states: BlockState[], context?: SolverContext): BlockS
     list.sort((a, b) => a.universalS - b.universalS);
     let bestLowerS: BlockState | undefined;
     for (const state of list) {
-      if (context) checkpoint(context);
+      checkpoint(context);
       const dominatedByLowerS =
         bestLowerS !== undefined
         && qualityAtLeast(bestLowerS.quality, state.quality, context);
@@ -690,9 +720,10 @@ function pruneBlockStates(states: BlockState[], context?: SolverContext): BlockS
     const state = unique[index];
     let dominated = false;
     for (let otherIndex = 0; otherIndex < unique.length; otherIndex++) {
-      if (context) checkpoint(context);
+      // 比較中は遷移数が変わらないので、時計の確認は transition と同じ間隔でよい。
+      if ((otherIndex & 0x3ff) === 0) checkpoint(context);
       if (otherIndex === index) continue;
-      if (context?.options.decisionOnly ? decisionBlockDominates(unique[otherIndex], state, context) : blockDominates(unique[otherIndex], state, context?.options.itemCompareMode)) {
+      if (context.options.decisionOnly ? decisionBlockDominates(unique[otherIndex], state, context) : blockDominates(unique[otherIndex], state, context.options.itemCompareMode)) {
         dominated = true;
         break;
       }
@@ -1320,7 +1351,8 @@ function combineLargeSingleTypeFrontiers(
   const stateBuckets = exactJoinBuckets(states, type, false);
   const optionBuckets = exactJoinBuckets(groupFrontier, type, true);
   const stock = inventoryType(inventory, type);
-  const exact = new Map<string, { state: ResourceState; stateOrder: number; optionOrder: number }>();
+  const usageKey = usageKeyFor(inventory.universal, stock);
+  const exact = new Map<string | number, { state: ResourceState; stateOrder: number; optionOrder: number }>();
 
   for (const stateBucket of stateBuckets) {
     checkpoint(context);
@@ -1336,7 +1368,7 @@ function combineLargeSingleTypeFrontiers(
             const universalM = stateEntry.state.universalM + optionEntry.state.universalM;
             if (universalS > inventory.universal.s || universalM > inventory.universal.m) return;
             transition(context);
-            const key = `${typeS}|${typeM}|${universalS}|${universalM}|${universalL}`;
+            const key = usageKey(universalS, universalM, universalL, typeS, typeM);
             const previous = exact.get(key);
             const quality = addQuality(stateEntry.state.quality, optionEntry.state.quality);
             if (!withinReachedSurplusBudget(quality, context)) return;
@@ -1386,12 +1418,7 @@ function combineResourceFrontierWithGroup(
     : [];
   const nextByKey = fastType === null ? null : new Map<string | number, ResourceState>();
   const stock = fastType === null ? null : inventoryType(inventory, fastType);
-  const numericKeyAvailable = Boolean(stock)
-    && [stock?.s, stock?.m, inventory.universal.s, inventory.universal.m, inventory.universal.l].every(value => Number.isFinite(value));
-  const typeMDim = numericKeyAvailable && stock ? stock.m + 1 : 0;
-  const universalSDim = numericKeyAvailable ? inventory.universal.s + 1 : 0;
-  const universalMDim = numericKeyAvailable ? inventory.universal.m + 1 : 0;
-  const universalLDim = numericKeyAvailable ? inventory.universal.l + 1 : 0;
+  const usageKey = usageKeyFor(inventory.universal, stock ?? undefined);
   const fastOptionCount = fastType === null ? 0 : groupFrontier.length;
   const fastOptionTypeS = fastType === null ? null : new Int32Array(fastOptionCount);
   const fastOptionTypeM = fastType === null ? null : new Int32Array(fastOptionCount);
@@ -1464,11 +1491,11 @@ function combineResourceFrontierWithGroup(
           const universalS = stateUniversalS + fastOptionUniversalS[optionIndex];
           const universalM = stateUniversalM + fastOptionUniversalM[optionIndex];
           const universalL = stateUniversalL + bucket.universalL;
-          const key = numericKeyAvailable
-            ? ((((typeS * typeMDim + typeM) * universalSDim + universalS) * universalMDim + universalM) * universalLDim + universalL)
-            : `${typeS}|${typeM}|${universalS}|${universalM}|${universalL}`;
+          const key = usageKey(universalS, universalM, universalL, typeS, typeM);
           const previous = nextByKey.get(key);
-          if (previous && context.options.decisionOnly) continue;
+          // 使用数が同じでも、未達行に余りを寄せれば達成行の余りが小さくなる。
+          // 達成行の上限がある判定では、後から来た配分も比較する。
+          if (previous && decisionResourceOnly) continue;
           const quality = decisionEmptyQuality
             ?? addQuality(stateQuality, fastOptionQualities[optionIndex]);
           if (!withinReachedSurplusBudget(quality, context)) continue;
@@ -1515,7 +1542,7 @@ function projectTypeBlockFrontier(states: ResourceState[], context: SolverContex
       projected.set(key, candidate);
     }
   }
-  return pruneBlockStates([...projected.values()], context);
+  return pruneDistinctBlockStates(projected.values(), context);
 }
 
 function buildTypeBlockResourceStates(
@@ -1580,6 +1607,36 @@ function buildTypeBlockFrontier(
     typeBlockFrontierCount: frontier.length,
   });
   return frontier;
+}
+
+function buildFixedRowBlockFrontiers(rows: PreparedRow[], inventory: CandyInventory, context: SolverContext) {
+  const build = (indexes: number[], stock: CandyInventory) => {
+    const { itemCompareMode, maxRowSurplus, maxReachedSurplus, decisionOnly } = context.options;
+    const key = typeBlockFrontierCacheKey(indexes, rows, stock, itemCompareMode, maxRowSurplus, maxReachedSurplus, decisionOnly);
+    return { key, frontier: buildTypeBlockFrontier(indexes, rows, stock, context, key) };
+  };
+  if (context.options.sharedSpeciesStrategy !== 'topDownCandidate') {
+    return buildTypeBlockComponents(rows).map(indexes => build(indexes, inventory));
+  }
+
+  // 上から種族アメを使う候補では、タイプをまたぐ系統も各行の使用数が確定する。
+  // 元の行順で取り分を確保してからタイプごとに解けば、タイプ間で競合するのは万能アメだけ。
+  const remaining = { ...inventory.species };
+  const byType = new Map<string, { indexes: number[]; species: CandyInventory['species'] }>();
+  rows.forEach((row, index) => {
+    let block = byType.get(row.type);
+    if (!block) {
+      block = { indexes: [], species: {} };
+      byType.set(row.type, block);
+    }
+    const key = row.candyFamilyKey;
+    const available = remaining[key] ?? 0;
+    const used = Math.min(available, row.totalCandy);
+    remaining[key] = available - used;
+    block.species[key] = (block.species[key] ?? 0) + used;
+    block.indexes.push(index);
+  });
+  return [...byType.values()].map(({ indexes, species }) => build(indexes, { ...inventory, species }));
 }
 
 function globalPrefixCacheKey(blockKeys: string[]): string {
@@ -1688,38 +1745,17 @@ function buildTypeBlockComponents(rows: PreparedRow[]): number[][] {
 }
 
 function relaxationInfeasible(rows: FeasibilityDemandRow[], inventory: CandyInventory): string | null {
-  const residualByType: Record<string, number> = {};
-  const speciesRows = new Map<string, FeasibilityDemandRow[]>();
-  for (const row of rows) {
-    const key = row.candyFamilyKey;
-    const group = speciesRows.get(key);
-    if (group) group.push(row);
-    else speciesRows.set(key, [row]);
-  }
-  for (const [speciesKey, group] of speciesRows) {
-    const total = group.reduce((sum, row) => sum + row.totalCandy, 0);
-    const residual = total - Math.min(inventory.species[speciesKey] ?? 0, total);
-    const types = new Set(group.map(row => row.type));
-    if (types.size > 1) continue;
-    const type = group[0].type;
-    residualByType[type] = (residualByType[type] ?? 0) + residual;
-  }
-
-  let deficit = 0;
-  for (const [type, residual] of Object.entries(residualByType)) {
-    const stock = inventoryType(inventory, type);
-    const typeValue = stock.s * CANDY_VALUES.type.s + stock.m * CANDY_VALUES.type.m;
-    deficit += Math.max(0, residual - typeValue);
-  }
-  const universalValue = inventory.universal.s * CANDY_VALUES.universal.s
-    + inventory.universal.m * CANDY_VALUES.universal.m
-    + inventory.universal.l * CANDY_VALUES.universal.l;
-  return deficit > universalValue ? 'relaxation_insufficient_type_or_universal_value' : null;
+  return minimumCandyShortfall(rows, inventory) > 0 ? 'relaxation_insufficient_type_or_universal_value' : null;
 }
+
+type WitnessValidationOptions = FeasibilitySolverOptions & {
+  /** TSVには境界より後で睡眠だけで達成した行も含まれる。探索では連続した達成行のみ扱う。 */
+  allowFreeLowerRows?: boolean;
+};
 
 function validateDemandRows(
   rows: FeasibilityDemandRow[],
-  options: FeasibilitySolverOptions,
+  options: WitnessValidationOptions,
 ): string | null {
   let seenUnreached = false;
   let boostUsed = 0;
@@ -1729,7 +1765,8 @@ function validateDemandRows(
     const values = [row.totalCandy, row.boostCandy, row.normalCandy, row.shards, row.reachedLv, row.expInLevel];
     if (!values.every(isNonNegativeInteger)) return `invalid_row_values:${row.pokemonId}`;
     if (row.boostCandy + row.normalCandy !== row.totalCandy) return `candy_split_mismatch:${row.pokemonId}`;
-    if (seenUnreached && row.candyDemandMet) return 'prefix_violation';
+    if (seenUnreached && row.candyDemandMet
+      && !(options.allowFreeLowerRows && row.totalCandy === 0 && row.shards === 0)) return 'prefix_violation';
     if (!row.candyDemandMet) seenUnreached = true;
     boostUsed += row.boostCandy;
     shardsUsed += row.shards;
@@ -1936,7 +1973,7 @@ function validateFeasibilityWitnessInternal(
   witness: FeasibilityWitness,
   demandRows: FeasibilityDemandRow[],
   inventory: CandyInventory,
-  options: FeasibilitySolverOptions = {},
+  options: WitnessValidationOptions = {},
   requireMinimumCover = true,
   requireSpeciesNormalForm = true,
 ): FeasibilityValidationResult {
@@ -1984,11 +2021,88 @@ function validateFeasibilityWitnessInternal(
   return errors.length === 0 ? { valid: true } : { valid: false, errors: [...new Set(errors)] };
 }
 
+/**
+ * 余り最小で、種族アメを上から使い、残りを万能アメだけで余り0にできる場合の直接解。
+ * compareQuality の余り・種族優先を同時に最良にし、アイテムの合計も最良にできたときだけ返す。
+ * null は配分不能の証明ではない。種族の分割や端数の組み替えは通常の探索に任せる。
+ */
+export function tryExactUniversalWitness(
+  rows: FeasibilityDemandRow[],
+  inventory: CandyInventory,
+  options: FeasibilitySolverOptions,
+): FeasibilityWitness | null {
+  if (options.itemCompareMode !== 'surplusFirst' || !rows.length) return null;
+  const { s, m, l } = CANDY_VALUES.universal;
+  const mediumPerLarge = l / m;
+  const stock = inventory.universal;
+  const speciesLeft = { ...inventory.species };
+  // 万能だけで作れない端数は、余り0にするために必ず種族アメで埋める。
+  // LはMの倍数、MをSの価値と同じ個数増やしても剰余は変わらない。
+  // 下位行に不可欠な数だけを残せば、上位行で使う種族アメは依然として最大。
+  const reserved = new Map<string, number>();
+  const minimums: number[] = [];
+  for (const row of rows) {
+    const type = inventoryType(inventory, row.type);
+    if (type.s || type.m) return null;
+    let minimum = row.totalCandy;
+    if (row.itemsAllowed !== false) {
+      for (let n = 0; n < s && n * m <= row.totalCandy; n++) {
+        minimum = Math.min(minimum, (row.totalCandy - n * m) % s);
+      }
+    }
+    minimums.push(minimum);
+    const key = row.candyFamilyKey;
+    const needed = (reserved.get(key) ?? 0) + minimum;
+    if (needed > (speciesLeft[key] ?? 0)) return null;
+    reserved.set(key, needed);
+  }
+  const plan: FeasiblePlanRow[] = [];
+  let smallLeft = stock.s;
+  let mediumUnits = 0;
+  for (const [i, row] of rows.entries()) {
+    const key = row.candyFamilyKey;
+    const available = speciesLeft[key] ?? 0;
+    const later = reserved.get(key)! - minimums[i];
+    reserved.set(key, later);
+    const species = Math.min(available - later, row.totalCandy);
+    speciesLeft[key] = available - species;
+    const need = row.totalCandy - species;
+    if (need && row.itemsAllowed === false) return null;
+    // MとLの価値は20の倍数。3と20は互いに素なので、余り0に必要なSの個数は20個周期で決まる。
+    let universalS = 0;
+    while (universalS < m && (need - universalS * s) % m !== 0) universalS++;
+    if (universalS > smallLeft || universalS * s > need) return null;
+    smallLeft -= universalS;
+    const universalM = (need - universalS * s) / m;
+    mediumUnits += universalM;
+    plan.push({ ...row, supply: { species, typeS: 0, typeM: 0, universalS, universalM, universalL: 0 } });
+  }
+  // 同じ価値なら S > M > L。Sを20個増やすごとにM換算で3個減り、必要なLの下限も増えない。
+  // 行を無視したSの上限とLの下限を求め、大きい単位（L=5M）から各行に置いてみる。
+  let smallBundles = Math.min(Math.floor(smallLeft / m), Math.floor(mediumUnits / s));
+  let largeLeft = Math.max(0, Math.ceil((mediumUnits - smallBundles * s - stock.m) / mediumPerLarge));
+  if (largeLeft > stock.l) return null;
+  for (const { supply } of plan) {
+    supply.universalL = Math.min(largeLeft, Math.floor(supply.universalM / mediumPerLarge));
+    largeLeft -= supply.universalL;
+    supply.universalM -= supply.universalL * mediumPerLarge;
+  }
+  for (const { supply } of plan) {
+    const bundles = Math.min(smallBundles, Math.floor(supply.universalM / s));
+    smallBundles -= bundles;
+    supply.universalS += bundles * m;
+    supply.universalM -= bundles * s;
+  }
+  if (largeLeft || smallBundles) return null;
+  const witness = { ...expectedBoundary(rows), rows: plan, remaining: expectedRemaining(plan, inventory, options) };
+  return validateFeasibilityWitness(witness, rows, inventory, options).valid ? witness : null;
+}
+
 export function validateFeasibilityWitness(
   witness: FeasibilityWitness,
   demandRows: FeasibilityDemandRow[],
   inventory: CandyInventory,
-  options: FeasibilitySolverOptions = {},
+  options: WitnessValidationOptions = {},
 ): FeasibilityValidationResult {
   return validateFeasibilityWitnessInternal(witness, demandRows, inventory, options, true);
 }
@@ -2019,7 +2133,8 @@ function hasGlobalTopDownOptimalityCertificate(
   const surpluses = result.witness.rows.map(row => supplyValue(row.supply) - row.totalCandy);
   const hasOptimalSurplusPrefix = mode === 'legacyImproved' || mode === 'surplusGateFirst'
     ? surpluses.every((surplus, index) => surplus <= 2 && (!rows[index].preferZeroSurplus || surplus === 0))
-    : surpluses.every(surplus => surplus === 0);
+    : surpluses.every(surplus => surplus === 0)
+      || (mode === 'surplusFirst' && universalSurplusFloors(rows, inventory).every((floor, i) => surpluses[i] === floor));
   if (!hasOptimalSurplusPrefix) return false;
 
   const indexesByFamily = new Map<string, number[]>();
@@ -2087,10 +2202,7 @@ function solveFeasibilityForFixedRowsOnce(
 
   try {
     checkpoint(context);
-    const blockFrontiers = buildTypeBlockComponents(rows).map(rowIndexes => {
-      const key = typeBlockFrontierCacheKey(rowIndexes, rows, inventory, context.options.itemCompareMode, context.options.maxRowSurplus, context.options.maxReachedSurplus, context.options.decisionOnly);
-      return { key, frontier: buildTypeBlockFrontier(rowIndexes, rows, inventory, context, key) };
-    });
+    const blockFrontiers = buildFixedRowBlockFrontiers(rows, inventory, context);
     if (blockFrontiers.some(block => block.frontier.length === 0)) return finish(context, { status: 'infeasible', reason: 'no_type_block_feasible_state' });
 
     const combined = combineGlobalBlockFrontiers(blockFrontiers, inventory, context);
@@ -2161,10 +2273,20 @@ export function solveFeasibilityForFixedRowsIfTopDownCertified(
   rows: FeasibilityDemandRow[],
   inventory: CandyInventory,
   options: FeasibilitySolverOptions = {},
+  independentBoundary = false,
 ): FeasibilityResult | null {
   const preparedRows = prepareRows(rows);
   const internal = options as InternalFeasibilitySolverOptions;
   if (!shouldTryTopDownCandidate(preparedRows, internal)) return solveFeasibilityForFixedRowsPrepared(preparedRows, inventory, options);
+  if (independentBoundary) {
+    // 従来の境界探索と同じく最後に境界の行を結合し、同点の行別内訳の選択順を保つ。
+    const session = createIndependentBoundaryFeasibilitySessionPrepared(
+      preparedRows.slice(0, -1), inventory, candidateSolverOptions(internal),
+    );
+    const result = session?.solve(lastOf(preparedRows)!);
+    return result && hasGlobalTopDownOptimalityCertificate(result, preparedRows, inventory, options.itemCompareMode)
+      ? result : null;
+  }
   return solveTopDownCertifiedCandidate(preparedRows, inventory, internal);
 }
 
@@ -2181,10 +2303,7 @@ function solveFeasibilityDecisionForFixedRowsOnce(
 
   try {
     checkpoint(context);
-    const blockFrontiers = buildTypeBlockComponents(rows).map(rowIndexes => {
-      const key = typeBlockFrontierCacheKey(rowIndexes, rows, inventory, context.options.itemCompareMode, context.options.maxRowSurplus, context.options.maxReachedSurplus, context.options.decisionOnly);
-      return { key, frontier: buildTypeBlockFrontier(rowIndexes, rows, inventory, context, key) };
-    });
+    const blockFrontiers = buildFixedRowBlockFrontiers(rows, inventory, context);
     if (blockFrontiers.some(block => block.frontier.length === 0)) return finishDecision(context, { status: 'infeasible', reason: 'no_type_block_feasible_state' });
     const combined = combineGlobalBlockFrontiers(blockFrontiers, inventory, context);
     if (combined.status === 'infeasible') return finishDecision(context, { status: 'infeasible', reason: combined.reason });
@@ -2284,13 +2403,7 @@ export function createPrefixDecisionSession(
       .map(group => ({
         ...group,
         frontier: [...group.frontier].sort((a, b) => {
-          const universalValueA = a.universalS * CANDY_VALUES.universal.s
-            + a.universalM * CANDY_VALUES.universal.m
-            + a.universalL * CANDY_VALUES.universal.l;
-          const universalValueB = b.universalS * CANDY_VALUES.universal.s
-            + b.universalM * CANDY_VALUES.universal.m
-            + b.universalL * CANDY_VALUES.universal.l;
-          return universalValueA - universalValueB
+          return universalValue(a) - universalValue(b)
             || a.universalL - b.universalL
             || a.universalM - b.universalM
             || a.universalS - b.universalS;
@@ -2495,11 +2608,23 @@ export function createPrefixDecisionSession(
   };
 }
 
+function universalValue(state: BlockState): number {
+  const { s, m, l } = CANDY_VALUES.universal;
+  return state.universalS * s + state.universalM * m + state.universalL * l;
+}
+
+function minimumUniversalValue(states: BlockState[]): number {
+  return states.reduce((min, state) => Math.min(min, universalValue(state)), Infinity);
+}
+
 function combineGlobalBlockFrontiers(
   blockFrontiers: Array<{ key: string; frontier: BlockState[] }>,
   inventory: CandyInventory,
   context: SolverContext,
 ): { status: 'ok'; global: BlockState[] } | { status: 'infeasible'; reason: string } {
+  const usageKey = usageKeyFor(inventory.universal);
+  const { s, m, l } = CANDY_VALUES.universal;
+  const available = inventory.universal.s * s + inventory.universal.m * m + inventory.universal.l * l;
   const orderedBlockFrontiers = blockFrontiers
     .map((block, originalIndex) => ({ ...block, originalIndex }))
     .sort((a, b) => (a.frontier.length - b.frontier.length) || (a.originalIndex - b.originalIndex));
@@ -2518,24 +2643,34 @@ function combineGlobalBlockFrontiers(
   }
 
   for (let blockIndex = startBlockIndex; blockIndex < orderedBlockFrontiers.length; blockIndex++) {
-    const block = orderedBlockFrontiers[blockIndex].frontier;
-    const next = new Map<string, BlockState>();
+    let block = orderedBlockFrontiers[blockIndex].frontier;
+    // 今結合する相手が最少の万能アメで済んでも在庫を超える案は、どの組でも必ず落ちる。
+    // 後続ブロックの分まで先取りすると、同点時の行別内訳を決める結合順が変わってしまう。
+    if (blockIndex > 0 && Number.isSafeInteger(available) && context.options.abortAfterTransitions === undefined) {
+      const globalLimit = available - minimumUniversalValue(block);
+      const blockLimit = available - minimumUniversalValue(global);
+      global = global.filter(state => universalValue(state) <= globalLimit);
+      block = block.filter(state => universalValue(state) <= blockLimit);
+    }
+    const next = new Map<string | number, BlockState>();
     for (const globalState of global) {
       for (const blockState of block) {
         transition(context);
-        const candidate: BlockState = {
-          universalS: globalState.universalS + blockState.universalS,
-          universalM: globalState.universalM + blockState.universalM,
-          universalL: globalState.universalL + blockState.universalL,
-          quality: addQuality(globalState.quality, blockState.quality),
-          path: appendPath(globalState.path, blockState.path),
-        };
-        if (candidate.universalS > inventory.universal.s || candidate.universalM > inventory.universal.m || candidate.universalL > inventory.universal.l) continue;
-        if (!withinReachedSurplusBudget(candidate.quality, context)) continue;
-        keepBestBlockState(next, candidate, context);
+        const universalS = globalState.universalS + blockState.universalS;
+        const universalM = globalState.universalM + blockState.universalM;
+        const universalL = globalState.universalL + blockState.universalL;
+        if (universalS > inventory.universal.s || universalM > inventory.universal.m || universalL > inventory.universal.l) continue;
+        // 在庫に収まり、同じ消費数で採用する候補だけ配分の履歴をつなぐ。
+        const quality = addQuality(globalState.quality, blockState.quality);
+        if (!withinReachedSurplusBudget(quality, context)) continue;
+        const key = usageKey(universalS, universalM, universalL);
+        const previous = next.get(key);
+        if (!previous || qualityGreater(quality, previous.quality, context)) {
+          next.set(key, { universalS, universalM, universalL, quality, path: appendPath(globalState.path, blockState.path) });
+        }
       }
     }
-    global = pruneBlockStates([...next.values()], context);
+    global = pruneDistinctBlockStates(next.values(), context);
     context.stats.globalKeyCount = Math.max(context.stats.globalKeyCount, global.length);
     if (global.length === 0) return { status: 'infeasible', reason: 'no_global_feasible_state' };
     if (context.options.globalPrefixCache && blockIndex < orderedBlockFrontiers.length - 1) {
@@ -2624,7 +2759,7 @@ function solveFeasibilityForIndependentBoundaryPrepared(
         keepBestBlockState(next, candidate, context);
       }
     }
-    const global = pruneBlockStates([...next.values()], context);
+    const global = pruneDistinctBlockStates(next.values(), context);
     context.stats.globalKeyCount = Math.max(context.stats.globalKeyCount, global.length);
     if (global.length === 0) return finish(context, { status: 'infeasible', reason: 'no_global_feasible_state' });
     return restoreWitnessResult(rows, inventory, context, global);
@@ -2985,7 +3120,7 @@ function createIndependentBoundaryFeasibilitySessionPrepared(
           keepBestBlockState(next, candidate, context);
         }
       }
-      const global = pruneBlockStates([...next.values()], context);
+      const global = pruneDistinctBlockStates(next.values(), context);
       context.stats.globalKeyCount = Math.max(context.stats.globalKeyCount, global.length);
       if (global.length === 0) return finish(context, { status: 'infeasible', reason: 'no_global_feasible_state' });
       return restoreWitnessResult(rows, inventory, context, global);
@@ -3248,6 +3383,53 @@ function refinedSupplyRow(row: FeasiblePlanRow, speciesLexOrder: number): {
   };
 }
 
+/**
+ * 種族アメは各行で固定。タイプアメを使い切っているとき、行の区別を外した
+ * 緩い条件でも今の内訳を改善できないなら、同じ需要での再探索を省ける。
+ */
+function isFixedSupplyOptimal(witness: FeasibilityWitness, inventory: CandyInventory, mode: SolverItemCompareMode): boolean {
+  const { rows, remaining } = witness;
+  const floors = universalSurplusFloors(rows, inventory);
+  let extra = 0;
+  let usedTypes = false;
+  for (const [i, row] of rows.entries()) {
+    const type = inventoryType(remaining, row.type);
+    if (type.s || type.m) return false;
+    if (row.supply.typeS || row.supply.typeM) usedTypes = true;
+    const surplus = supplyValue(row.supply) - row.totalCandy;
+    // 余り最小では全行で下限が必要。他の2方式ではLv上限の余り0を優先し、
+    // それ以外の行は余り0〜2を同等に扱ってアイテムの優先度を比べる。
+    if (mode === 'surplusFirst' ? surplus !== floors[i]
+      : surplus > 2 || (row.preferZeroSurplus && surplus > 0 && floors[i] === 0)) return false;
+    extra += surplus - floors[i];
+  }
+
+  const { s, m, l } = CANDY_VALUES.universal;
+  const left = remaining.universal;
+  const stock = inventory.universal;
+  const usedS = stock.s - left.s, usedM = stock.m - left.m, usedL = stock.l - left.l;
+  const need = usedS * s + usedM * m + usedL * l - extra;
+  // 必要価値以上を供給する最良の組。Lを1個増やしても減らせるMは5個分、
+  // Mを1個増やしても減らせるSは最大7個。いずれも減点が増えるのでL、Mの順で最少にする。
+  const bestL = Math.max(0, Math.ceil((need - stock.s * s - stock.m * m) / l));
+  const bestM = Math.max(0, Math.ceil((need - bestL * l - stock.s * s) / m));
+  const bestS = Math.max(0, Math.ceil((need - bestL * l - bestM * m) / s));
+  if (usedS === bestS && usedM === bestM && usedL === bestL) return true;
+  if (mode !== 'surplusFirst') return false;
+
+  // タイプを減らすと必要な万能は増える。万能の改善幅の上限がタイプ1個分の
+  // 加点にも届かなければ、タイプの合計を変える案では勝てない。
+  if (usedTypes) {
+    const score = (universalS: number, universalM: number, universalL: number) =>
+      itemScoreOf({ typeS: 0, typeM: 0, universalS, universalM, universalL });
+    if (score(bestS, bestM, bestL) - score(usedS, usedM, usedL)
+      >= Math.min(ITEM_SCORE_WEIGHTS.typeS, ITEM_SCORE_WEIGHTS.typeM)) return false;
+  }
+  // タイプと余りが同じなら、万能の価値は等しい。Sを増やすには20個単位、
+  // Sを増やさずLを減らすにはMが最低5個必要。
+  return left.s < m && (left.m < l / m || usedL === bestL);
+}
+
 export function refineFeasibilityWitness(
   witness: FeasibilityWitness,
   inventory: CandyInventory,
@@ -3256,7 +3438,6 @@ export function refineFeasibilityWitness(
 ): FeasibilityRefineResult {
   const startedAt = performance.now();
   const demandRows = demandRowsFromWitness(witness);
-  const preparedDemandRows = prepareRows(demandRows);
   const baselineValidation = validateFeasibilityWitness(witness, demandRows, inventory, options);
   if (!baselineValidation.valid) {
     return {
@@ -3268,6 +3449,17 @@ export function refineFeasibilityWitness(
     };
   }
 
+  if (isFixedSupplyOptimal(witness, inventory, mode)) {
+    const durationMs = performance.now() - startedAt;
+    if (options.logPerformance) {
+      console.info('[perf] levelPlanner.feasibilityRefine', {
+        status: 'ok', durationMs, rows: witness.rows.length, method: 'certificate',
+      });
+    }
+    return { status: 'refined', witness, refineStatus: 'ok', durationMs };
+  }
+
+  const preparedDemandRows = prepareRows(demandRows);
   let refined;
   try {
     refined = refineExactSupply(

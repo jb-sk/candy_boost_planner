@@ -241,7 +241,7 @@ export class FineTuneModalPage {
     return this.editor.getByTestId('fine-tune-editor-remove');
   }
 
-  /** 行の詳細の「LvUp!でアメブ固定」のスイッチ（role="switch"、aria-checked） */
+  /** 行の詳細の「最適化でアメブ固定」のスイッチ（role="switch"、aria-checked） */
   get boostLockSwitch(): Locator {
     return this.editor.getByTestId('fine-tune-editor-boost-lock');
   }
@@ -381,19 +381,17 @@ export class FineTuneModalPage {
   }
 
   /**
-   * 「全体のLvを伸ばす」を押し、求め終わる（モーダルの計算中の印が外れ、計算中が消える）まで待つ。
-   * 伸ばせないと分かっているときのボタンは押せない見た目（aria-disabled）だが、押すと理由のトーストが出るので押す。
+   * 「最適化」を押し、求め終わる（モーダルの計算中の印が外れ、計算中が消える）まで待つ。
    */
   async raise(): Promise<void> {
-    const blocked = await this.raiseButton.getAttribute('aria-disabled') === 'true';
-    await this.raiseButton.click({ force: blocked });
+    await this.raiseButton.click();
     await expect(this.modal).not.toHaveAttribute('aria-busy', 'true', { timeout: 20_000 });
     await this.waitForSettled();
   }
 
   /**
-   * 小窓の、その行の値の欄（到達Lv「58 → 60」、あとEXP「869 → 1,477」、増減「−120」）。key は level / expLeft / boost / candy / shards。
-   * どの行も5つの欄があり、変わらなかった値は data-changed="false"（増減の画面は「—」）
+   * 小窓の、その行の値の欄（到達Lv「58 → 60」、あとEXP「869 → 1,477」、増減「-120」）。key は level / expLeft / boost / candy / shards。
+   * どの行も5つの欄があり、変わらなかった値は data-changed="false"（増減の欄は空欄）
    */
   raiseReportItem(row: Locator, key: 'level' | 'expLeft' | 'boost' | 'candy' | 'shards'): Locator {
     return row.locator(`[data-testid="fine-tune-raise-report-item"][data-item="${key}"]`);
@@ -408,7 +406,7 @@ export class FineTuneModalPage {
   }
 
   /** 小窓の残りの段の値（アメブ残り・かけら残り・全員のアメ合計） */
-  raiseReportRemaining(key: 'boostRemaining' | 'shardsRemaining' | 'candyUsed'): Locator {
+  raiseReportRemaining(key: 'surplus' | 'carryover' | 'boostRemaining' | 'shardsRemaining' | 'candyUsed'): Locator {
     return this.raiseReport.locator(`[data-testid="fine-tune-raise-report-remaining-item"][data-item="${key}"]`);
   }
 

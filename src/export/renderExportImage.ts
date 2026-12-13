@@ -6,16 +6,15 @@
  * append する分岐は入れない。
  */
 
+import { STICKER } from "./usageSticker";
 import type {
   ExportColumn,
   ExportImageModel,
   ExportModelRow,
   ExportModelTotalRow,
+  ExportStatCard,
 } from "./exportImageModel";
 import {
-  BAR_BLOCK_H,
-  BAR_HEAD_H,
-  BAR_TRACK_H,
   CARD_H,
   CELL_PAD,
   LEGEND_SWATCH,
@@ -32,6 +31,7 @@ import {
   RANKING_CONTENT_PAD_X,
   RANKING_TOTAL_H,
   ROW_H,
+  SLEEP_MARK,
   TABLE_HEAD_H,
   TABLE_HEAD_LINE_H,
   TABLE_HEAD_MULTILINE_PAD_X,
@@ -66,8 +66,6 @@ type Ctx = CanvasRenderingContext2D;
 
 const HALF_PI = Math.PI / 2;
 const TAU = Math.PI * 2;
-/** M PLUS 2 の字面を意匠上やや詰める、画像専用の横幅補正。 */
-const TEXT_WIDTH_SCALE = 0.97;
 /** Canvas の middle baseline では追加の上下補正は不要。 */
 const PIE_IMAGE_CENTER_VALUE_OFFSET_Y = 0;
 
@@ -75,8 +73,6 @@ const CARD_PAD_X = 16;
 const CARD_LABEL_BASELINE_FROM_TOP = 24;
 const CARD_VALUE_BASELINE_FROM_BOTTOM = 16;
 const BADGE_H = 18;
-const BAR_PANEL_PAD_X = 20;
-const BAR_PANEL_PAD_Y = 16;
 
 function roundRectPath(ctx: Ctx, x: number, y: number, w: number, h: number, r: number): void {
   const rr = Math.max(0, Math.min(r, w / 2, h / 2));
@@ -132,13 +128,6 @@ function line(
   ctx.restore();
 }
 
-function fillCircle(ctx: Ctx, x: number, y: number, radius: number, color: string): void {
-  ctx.beginPath();
-  ctx.arc(x, y, radius, 0, TAU);
-  ctx.fillStyle = color;
-  ctx.fill();
-}
-
 function drawText(
   ctx: Ctx,
   s: string,
@@ -153,16 +142,12 @@ function drawText(
   ctx.fillStyle = color;
   ctx.textAlign = align;
   ctx.textBaseline = baseline;
-  ctx.save();
-  ctx.translate(x, y);
-  ctx.scale(TEXT_WIDTH_SCALE, 1);
-  ctx.fillText(s, 0, 0);
-  ctx.restore();
+  ctx.fillText(s, x, y);
 }
 
 function measureTextWidth(ctx: Ctx, text: string, font: string): number {
   ctx.font = font;
-  return ctx.measureText(text).width * TEXT_WIDTH_SCALE;
+  return ctx.measureText(text).width;
 }
 
 function drawNatureMark(
@@ -282,13 +267,13 @@ function drawResources(ctx: Ctx, model: ExportImageModel, layout: ExportImageLay
   // stat cards
   model.statCards.forEach((card, i) => {
     const rect = r.cards[i];
-    const isDanger = card.variant === "danger";
+    const isDanger = card.key === "unused";
     const cardColor = {
-      accent: style.statCardAccent,
-      plain: style.statCardPlain,
-      primary: style.statCardPrimary,
-      danger: style.statCardDanger,
-    }[card.variant];
+      boost: style.statCardAccent,
+      normal: style.statCardPlain,
+      shards: style.statCardPrimary,
+      unused: style.statCardDanger,
+    }[card.key];
     fillRoundRect(ctx, rect.x, rect.top, rect.width, CARD_H, 12, cardColor);
     drawText(
       ctx,
@@ -310,67 +295,46 @@ function drawResources(ctx: Ctx, model: ExportImageModel, layout: ExportImageLay
       "left",
       "alphabetic",
     );
+    drawSticker(ctx, card, rect.x + rect.width, rect.top, style);
   });
+}
 
-  // bars: 上下に余白を持つ1つの領域へまとめる。
-  if (model.bars.length > 0) {
-    const lastBarTop = r.bars[r.bars.length - 1].top;
-    const panelTop = r.barsTop - BAR_PANEL_PAD_Y;
-    const panelHeight = lastBarTop + BAR_BLOCK_H - r.barsTop + BAR_PANEL_PAD_Y * 2;
-    fillRoundRect(
-      ctx,
-      layout.contentX,
-      panelTop,
-      layout.contentWidth,
-      panelHeight,
-      8,
-      style.accentTint,
-      0.055,
-    );
+function drawSticker(ctx: Ctx, card: ExportStatCard, right: number, top: number, style: ExportImageStyle): void {
+  const { sticker } = card;
+  if (!sticker) return;
+  const boost = card.key === "boost";
+  const fill = boost ? style.stickerBoost : style.stickerShards;
+  const ink = boost ? style.stickerBoostInk : style.stickerShardsInk;
+  ctx.save();
+  ctx.translate(right - 1 - STICKER.width + STICKER.centerX, top - STICKER.topOffset + STICKER.centerY);
+  ctx.rotate(STICKER.angle * Math.PI / 180);
+  ctx.translate(-STICKER.centerX, -STICKER.centerY);
+  const face = new Path2D(STICKER.face);
+  const outline = style.stickerOutline;
+  ctx.lineWidth = outline ? 2.6 : 3;
+  ctx.strokeStyle = outline ?? "#ffffff";
+  ctx.save();
+  if (outline) ctx.translate(2, 3);
+  else ctx.translate(0, 2);
+  ctx.fillStyle = outline ?? "rgba(22,56,90,0.22)";
+  ctx.fill(face);
+  if (outline) ctx.stroke(face);
+  ctx.restore();
+  ctx.fillStyle = fill;
+  ctx.fill(face);
+  ctx.stroke(face);
+  if (sticker.sparkle) {
+    const stars = new Path2D(STICKER.stars);
+    ctx.fillStyle = "#ffbd15";
+    ctx.fill(stars);
+    ctx.lineWidth = 1.4;
+    ctx.strokeStyle = "#ffffff";
+    ctx.stroke(stars);
+  } else {
+    ctx.fill(new Path2D(STICKER.rays));
   }
-  model.bars.forEach((bar, i) => {
-    const top = r.bars[i].top;
-    const headMid = top + BAR_HEAD_H / 2;
-    const barX = layout.contentX + BAR_PANEL_PAD_X;
-    const barWidth = layout.contentWidth - BAR_PANEL_PAD_X * 2;
-    const barFill = bar.key === "shards" ? style.shardsBarFill : style.barFill;
-    const barTrack = bar.key === "shards" ? style.shardsBarTrack : style.barTrack;
-    drawText(ctx, bar.usageLabel, barX, headMid, layout.fonts.barLabel, style.ink, "left", "middle");
-    drawText(
-      ctx,
-      bar.capLabel,
-      barX + barWidth,
-      headMid,
-      layout.fonts.barCap,
-      style.muted,
-      "right",
-      "middle",
-    );
-    const trackY = top + BAR_HEAD_H + 4;
-    // 背景の指定がないテーマは、塗りの色を薄く重ねる（CSS の .exportBar__track と同じ）
-    fillRoundRect(ctx, barX, trackY, barWidth, BAR_TRACK_H, BAR_TRACK_H / 2, barTrack ?? barFill, barTrack ? 1 : 0.22);
-    const fillW = (barWidth * bar.fillPct) / 100;
-    if (fillW > 0) {
-      fillRoundRect(
-        ctx,
-        barX,
-        trackY,
-        fillW,
-        BAR_TRACK_H,
-        BAR_TRACK_H / 2,
-        barFill,
-        style.barFillAlpha,
-      );
-      // PNG の縮小表示でも白丸がトラック外へ飛び出して見えないよう、
-      // 上下に 3px、右端に 3px の色を残す。
-      const markerR = 4;
-      const markerX = Math.max(
-        barX + markerR + 3,
-        Math.min(barX + fillW - markerR - 3, barX + barWidth - markerR - 3),
-      );
-      fillCircle(ctx, markerX, trackY + BAR_TRACK_H / 2, markerR, "#ffffff");
-    }
-  });
+  drawText(ctx, sticker.text, STICKER.centerX, STICKER.baseline, "800 18px " + style.headingFontFamily, ink, "center", "alphabetic");
+  ctx.restore();
 }
 
 function drawColumnLabelX(
@@ -456,38 +420,21 @@ function drawTable(ctx: Ctx, model: ExportImageModel, layout: ExportImageLayout,
 
     // Lv: アメ到達地点を表示し、睡眠育成がある行だけ睡眠のあとの着地点を zzZ で分ける。左寄せ。
     const candyLevels = `${row.srcLevel} → ${row.candyReachLevel}`;
-    if (row.sleepTargetLevel === undefined) {
-      drawText(
-        ctx,
-        candyLevels,
-        lvCol.x + LV_CELL_PAD,
-        midY,
-        layout.fonts.cellLv,
-        style.ink,
-        "left",
-        "middle",
-      );
-    } else {
-      const sleepMark = "zzZ";
-      const gapBeforeMark = 7;
-      const gapBeforeLevel = 4;
-      const fitted = fitSleepLevelLine(
-        candyLevels,
-        row.sleepTargetLevel,
-        lvCol.width - LV_CELL_PAD * 2,
-        layout.fonts.cellLv,
-        layout.fonts.cellNature,
-        (text, font) => {
-          return measureTextWidth(ctx, text, font);
-        },
-      );
-      let levelX = lvCol.x + LV_CELL_PAD;
-
-      drawText(ctx, candyLevels, levelX, midY, fitted.levelFont, style.ink, "left", "middle");
-      levelX += fitted.candyWidth + gapBeforeMark;
-      drawText(ctx, sleepMark, levelX, midY - 3, fitted.sleepMarkFont, style.accent, "left", "middle");
-      levelX += fitted.sleepMarkWidth + gapBeforeLevel;
-      drawText(ctx, row.sleepTargetLevel, levelX, midY, fitted.levelFont, style.ink, "left", "middle");
+    // 17px の数字を行中央に置き、zzZ も同じベースラインで描く。
+    const levelBaseline = midY + 6.5;
+    const levelX = lvCol.x + LV_CELL_PAD;
+    const fitted = row.sleepTargetLevel === undefined ? undefined : fitSleepLevelLine(
+      candyLevels,
+      row.sleepTargetLevel,
+      lvCol.width - LV_CELL_PAD * 2,
+      layout.fonts.cellLv,
+      layout.fonts.cellNature,
+      (text, font) => measureTextWidth(ctx, text, font),
+    );
+    drawText(ctx, candyLevels, levelX, levelBaseline, fitted?.levelFont ?? layout.fonts.cellLv, style.ink, "left", "alphabetic");
+    if (fitted && row.sleepTargetLevel !== undefined) {
+      drawText(ctx, SLEEP_MARK, levelX + fitted.markX, levelBaseline, fitted.sleepMarkFont, style.accent, "left", "alphabetic");
+      drawText(ctx, row.sleepTargetLevel, levelX + fitted.sleepLevelX, levelBaseline, fitted.levelFont, style.ink, "left", "alphabetic");
     }
 
     // numeric columns

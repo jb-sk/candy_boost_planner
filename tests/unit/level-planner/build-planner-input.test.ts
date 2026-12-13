@@ -50,6 +50,17 @@ function deepFreeze<T>(value: T): T {
 }
 
 describe('buildPlannerInput', () => {
+  it.each([
+    [710, 'バケッチャ(こだま)', 'Ghost'],
+    [711, 'パンプジン(おおだま)', 'Ghost'],
+    [849, 'ストリンダー(ロー)', 'Poison'],
+  ] as const)('図鑑番号 %i の旧保存行から共通タイプを復元する', (pokedexId, title, type) => {
+    for (const pokemonType of ['unknown', undefined]) {
+      const row = baseRow({ id: title, title, pokedexId, pokemonType });
+      expect(buildPlannerInput([row], baseSnapshot('none'))?.pokemonList[0]?.type).toBe(type);
+    }
+  });
+
   it('個数指定なしなら目標は dstLevel ちょうど（あとEXP 0）になる', () => {
     const row = baseRow({ candyTarget: undefined, boostCandyInput: 8 });
     const snapshot = baseSnapshot('none');

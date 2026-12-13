@@ -331,6 +331,8 @@ export type PokemonPlanResult = {
   /** 予定アメ（個数指定、なければ目標到達に必要な最小数）を使い終えた地点。 */
   targetLine: PokemonPlanLine;
   reachableLine: PokemonPlanLine;
+  /** 表示用。reachableLine.surplusCandyValue のうち、かけらがあれば使えたアメ。 */
+  shardCarryover?: number;
   /**
    * **需要充足**（`reachableLine.candyDemandMet`）。`role` の算出根拠と同じ意味で、境界判定と揃えてある。
    * 「目標Lvへ届いたか」は `reachableLine.effectiveTargetReached` を見ること（§11.3）。

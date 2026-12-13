@@ -307,10 +307,7 @@
 }
 
 /* ===== Calc Actions ===== */
-/*
- * 狭い画面では、設定・育成プラン・シンプル・アメブ再割当を1行に収めるため、横の間隔とボタンの左右の余白を少し詰める
- * （英語の「Settings / Plan / Simple / Reassign Boost」で幅 375px に収まる量）。680px 以上では元に戻す。
- */
+/* 設定・育成プランと補助操作を並べる。680px 以上では左右の余白を広げる。 */
 .calcActions {
   display: flex;
   align-items: center;
@@ -329,10 +326,75 @@
   padding-right: 10px;
 }
 
+.calcActions .calcActions__fineTune {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  white-space: nowrap;
+}
+
+.calcActions__fineTune svg {
+  position: relative;
+  top: 1px;
+}
+
 .calcActions__group {
   display: flex;
   align-items: center;
   gap: 4px;
+}
+
+/* 4ボタンが並ぶときだけ、画面の増減分を左右計8か所の余白に配る。 */
+@media (max-width: 519px) {
+  .calcActions--withOptimize {
+    column-gap: 4px;
+  }
+
+  .calcActions--withOptimize .calcActions__tools {
+    flex-grow: 2;
+  }
+
+  .calcActions--withOptimize > .btn,
+  .calcActions--withOptimize .calcActions__tools .btn {
+    flex-grow: 1;
+    transition-property: background, color, border-color, box-shadow, transform;
+    letter-spacing: normal;
+    text-transform: none;
+    padding-left: 2px;
+    padding-right: 2px;
+    white-space: nowrap;
+  }
+
+  /* Linux の system-ui では英語の4ボタンが折り返すため、欧文の字幅をそろえる。 */
+  [data-locale="en"] .calcActions--withOptimize > .btn,
+  [data-locale="en"] .calcActions--withOptimize .calcActions__tools .btn {
+    font-family: Arial, "Liberation Sans", sans-serif;
+    font-weight: 400;
+  }
+}
+
+@media (max-width: 379px) {
+  .calcActions--withOptimize {
+    margin-left: -4px;
+    margin-right: -4px;
+    column-gap: 3px;
+  }
+
+  .calcActions--withOptimize > .btn,
+  .calcActions--withOptimize .calcActions__tools .btn {
+    font-size: 12px;
+    min-height: 32px;
+    padding-left: 1px;
+    padding-right: 1px;
+  }
+
+  .calcActions--withOptimize .calcActions__tools {
+    gap: 3px;
+  }
+
+  .calcActions--withOptimize .calcActions__fineTune {
+    gap: 1px;
+  }
 }
 
 /* ?perf=1 のデバッグ用ボタン（検算TSV・日時変更）。通常の操作の下へ改行して並べる（PC幅は同じ行。下の 1400px 以上） */

@@ -372,7 +372,9 @@ function buildFeasibilityTsv(context: DebugExportContext): string[] {
     rows: witnessRows,
     remaining: subtractRemaining(witnessRows, context.inventorySnapshot, options),
   };
-  const validation = validateFeasibilityWitness(witness, demandRows, context.inventorySnapshot, options);
+  const validation = validateFeasibilityWitness(witness, demandRows, context.inventorySnapshot, {
+    ...options, allowFreeLowerRows: true,
+  });
   const lines = [
     'FBL01D_FEASIBILITY',
     'status\tselectedValid\tsolverStatus\trefineStatus\trows\treachedCount\tboundaryIndex\tboundaryLv\tboundaryExp\tdurationMs\tglobalKeyCount\ttransitions\twitnessRestoreMs\treason',

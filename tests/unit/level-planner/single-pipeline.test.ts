@@ -12,7 +12,11 @@ import type {
 } from '../../../src/domain/level-planner/types';
 import { calcExp, calcExpAndCandy } from '../../../src/domain/pokesleep/exp';
 import { setPerfEnabled } from '../../../src/utils/perf';
+import { candyRemainder } from '../../../src/utils/resultRowDisplay';
 import { getCandyFamilyKey } from '../../../src/domain/pokesleep/candy-family';
+import { getPokemonExpType, getPokemonType } from '../../../src/domain/pokesleep/pokemon-names';
+import { dreamShardsPerCandy } from '../../../src/domain/pokesleep/tables';
+import * as feasibility from '../../../src/domain/level-planner/core/feasibilityWitness';
 
 /**
  * フィクスチャの定型項目を埋める。
@@ -300,7 +304,54 @@ describe('単一最適化パイプライン', () => {
     }
   });
 
-  it('fbl01d本線はfeasible witnessを正本にし、速いfeasibility refineだけ試す', () => {
+  it.each([1, 2])('アメ2個指定で万能Sを1個交換し、かけらが%d個分なら指定数までを持ち越す', affordable => {
+    const result = solveLevelPlan({
+      pokemonList: [{
+        pokemonId: 'eevee', pokedexId: 133, name: 'イーブイ',
+        type: getPokemonType(133), expType: getPokemonExpType(133), nature: 'normal',
+        currentLevel: 10, currentExpInLevel: 0, targetLevel: 11,
+        requestedBoostCandy: 0, boostAllowed: false, priorityIndex: 0,
+        candyTarget: { totalCandyUnits: 2, boostedCandyUnits: 0 },
+      }],
+      dreamShards: affordable * dreamShardsPerCandy[11],
+      boost: { kind: 'none', limit: 0 },
+      candyInventory: { species: {}, typeCandy: {}, universal: { s: 1, m: 0, l: 0 } },
+    });
+    const row = result.pokemonResults[0];
+    expect(row.reachableLine.totalCandyUnitsUsed).toBe(affordable);
+    expect(row.reachableLine.surplusCandyValue).toBe(3 - affordable);
+    expect(candyRemainder(row)).toEqual({ surplus: 1, carryover: 2 - affordable });
+  });
+
+  it('共有系統の余りが下限を超えると確定したら、別系統の境界で上からの配分を再試行しない', () => {
+    const probe = vi.spyOn(feasibility, 'solveFeasibilityForFixedRowsIfTopDownCertified');
+    try {
+      const result = solveLevelPlan({
+        pokemonList: [25, 26, 133].map((id, index) => ({
+          pokemonId: String(id), pokedexId: id, name: ['ピカチュウ', 'ライチュウ', 'イーブイ'][index],
+          type: getPokemonType(id), expType: getPokemonExpType(id), nature: 'normal',
+          currentLevel: 10, currentExpInLevel: 0, targetLevel: 11,
+          requestedBoostCandy: 0, boostAllowed: false, priorityIndex: index,
+          candyTarget: { totalCandyUnits: 3, boostedCandyUnits: 0 },
+        })),
+        dreamShards: 7 * dreamShardsPerCandy[11],
+        boost: { kind: 'none', limit: 0 },
+        candyInventory: {
+          species: { [getCandyFamilyKey(25)]: 1, [getCandyFamilyKey(133)]: 1 },
+          typeCandy: {}, universal: { s: 2, m: 0, l: 0 },
+        },
+        options: { itemCompareMode: 'surplusFirst' },
+      });
+      const lines = result.pokemonResults.map(row => row.reachableLine);
+      expect(lines.map(line => line.totalCandyUnitsUsed)).toEqual([3, 3, 1]);
+      expect(lines[0].surplusCandyValue + lines[1].surplusCandyValue).toBe(1);
+      expect(probe).not.toHaveBeenCalled();
+    } finally {
+      probe.mockRestore();
+    }
+  });
+
+  it('万能Sだけで99個ぴったりなら、内訳の再探索なしで最適と判定して計測する', () => {
     setPerfEnabled(true);
     const info = vi.spyOn(console, 'info').mockImplementation(() => {});
     try {
@@ -330,7 +381,8 @@ describe('単一最適化パイプライン', () => {
         options: { itemCompareMode: 'surplusFirst' as const },
       });
       expect(info.mock.calls.some(call => call[0] === '[perf] levelPlanner.supplyRefine')).toBe(false);
-      expect(info.mock.calls.some(call => call[0] === '[perf] levelPlanner.feasibilityRefine')).toBe(true);
+      const refineLog = info.mock.calls.find(call => call[0] === '[perf] levelPlanner.feasibilityRefine');
+      expect(refineLog?.[1]).toMatchObject({ status: 'ok', method: 'certificate', rows: 1 });
       const solveLog = info.mock.calls.find(call => call[0] === '[perf] solveLevelPlan');
       expect(solveLog?.[1]?.fbl01d).toMatchObject({
         refineStatus: 'ok',

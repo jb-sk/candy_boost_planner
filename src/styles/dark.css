@@ -7,7 +7,7 @@
 
 /* ===== Variables ===== */
 :root {
-  /* テンキーのリセットキー（C と見分ける色。夜空の紫にラベンダー（育成プランの合計カード・かけらの横棒））。下地 bg・枠と厚み rgb・記号 ink */
+  /* テンキーのリセットキー（C と見分ける色。夜空の紫にラベンダー（育成プランの合計カード・かけらのステッカー））。下地 bg・枠と厚み rgb・記号 ink */
   --numKeypad-reset-bg: #322a5c;
   --numKeypad-reset-rgb: 179, 156, 245;
   --numKeypad-reset-ink: #b39cf5;
@@ -83,18 +83,17 @@
 /* 育成プランは画面と同じ月夜の色。合計カードは夜空の色（藍・紫紅・深い青緑・すみれ）で分け、
    かけらはゆめのかけらのラベンダー。 */
 .exportSheet {
+  --sticker-boost: #f0d77a;
+  --sticker-boost-ink: #332400;
+  --sticker-shards: #b39cf5;
+  --sticker-shards-ink: #201045;
   --export-card-accent-bg: #27315e;
   --export-card-plain-bg: #173c48;
   --export-card-primary-bg: #322a5c;
   --export-card-danger-bg: #3a2344;
-  /* 月の黄色を薄く重ねると濁るので、横棒の背景は夜空の紺で指定する */
-  --export-bar-track: #2a3356;
-  --bar-shards-fill: #b39cf5;
-  --bar-shards-fill-rgb: 179, 156, 245;
-  --export-bar-fill-opacity: 1;
 }
 
-/* サマリーのかけらの横棒も育成プランと同じラベンダーにする（既定の --accent だとアメブと同じ黄色になる） */
+/* サマリーのかけらの横棒はラベンダーにする（既定の --accent だとアメブと同じ黄色になる） */
 .calcSticky {
   --calc-shards-bar-fill: #b39cf5;
   --calc-shards-bar-fill-rgb: 179, 156, 245;

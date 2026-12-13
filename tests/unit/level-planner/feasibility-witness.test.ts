@@ -6,11 +6,14 @@ import {
   solveFeasibilityDecisionForFixedRows,
   solveFeasibilityForFixedRows,
   solveFeasibilityForFixedRowsIfTopDownCertified,
+  tryExactUniversalWitness,
   validateFeasibilityWitness,
 } from '../../../src/domain/level-planner/core/feasibilityWitness';
 import { CANDY_VALUES, MAX_ACCEPTABLE_SURPLUS } from '../../../src/domain/level-planner/constants';
+import { minimumCandyShortfall, universalSurplusFloors } from '../../../src/domain/level-planner/minimumCandyShortfall';
 import { refineExactSupply } from '../../../src/domain/level-planner/core/exactSupplyRefine';
 import { getCandyFamilyKey } from '../../../src/domain/pokesleep/candy-family';
+import { getPokemonExpType, getPokemonType } from '../../../src/domain/pokesleep/pokemon-names';
 import { __levelPlannerTestHooks, solveLevelPlan } from '../../../src/domain/level-planner/core/solveLevelPlan';
 import { simulateCandyBudget } from '../../../src/domain/pokesleep/simulateCandyBudget';
 import { calcExp } from '../../../src/domain/pokesleep/exp';
@@ -84,6 +87,198 @@ function expectFeasible(
 }
 
 describe('fbl01d feasibility witness', () => {
+  it('未達行の後に睡眠だけで達成する行があっても、達成数は先頭の連続部分だけを数える', () => {
+    const rows = [
+      demandRow('drampa', 780, getPokemonType(780), 3),
+      demandRow('cresselia', 488, getPokemonType(488), 3, { candyDemandMet: false }),
+      demandRow('swalot', 317, getPokemonType(317), 0, { candyDemandMet: false }),
+    ];
+    const inventory = { ...emptyInventory(), universal: { s: 3, m: 0, l: 0 } };
+    const result = solveFeasibilityForFixedRows(rows, inventory, noBoost);
+    expectFeasible(result);
+    expect(result.witness).toMatchObject({ reachedCount: 1, boundaryIndex: 1 });
+    rows[2].candyDemandMet = true;
+    result.witness.rows[2].candyDemandMet = true;
+    const exportOptions = { ...noBoost, allowFreeLowerRows: true };
+    expect(validateFeasibilityWitness(result.witness, rows, inventory, exportOptions).valid).toBe(true);
+    expect(solveFeasibilityForFixedRows(rows, inventory, noBoost)).toMatchObject({
+      status: 'infeasible', reason: 'prefix_violation',
+    });
+    rows[2] = demandRow('swalot', 317, getPokemonType(317), 3);
+    expect(validateFeasibilityWitness(result.witness, rows, inventory, exportOptions)).toMatchObject({
+      valid: false, errors: expect.arrayContaining(['prefix_violation']),
+    });
+  });
+
+  it('350枠でドラゴン2匹がタイプアメを共有するとき、在庫で消える組を省いても同点の行別内訳を保つ', () => {
+    // 10匹の最適化のうち、先頭7匹の目標と8匹目の到達点を同時に満たす配分。
+    const inventory = emptyInventory();
+    inventory.universal = { s: 100, m: 25, l: 8 };
+    const demands = [
+      [1, 384], [4, 384], [7, 390], [25, 387], [133, 384], [147, 576], [380, 691], [39, 241],
+    ];
+    const rows = demands.map(([id, total]) => {
+      const type = getPokemonType(id);
+      inventory.species[getCandyFamilyKey(id)] = 150;
+      inventory.typeCandy[type] = { s: 4, m: 3 };
+      return demandRow(String(id), id, type, total, { candyDemandMet: id !== 39 });
+    });
+    const result = solveFeasibilityForFixedRows(rows, inventory, { ...noBoost, itemCompareMode: 'surplusFirst' });
+    expectFeasible(result);
+    expect(result.witness.rows.map(({ supply: s }) => [
+      s.species, s.typeS, s.typeM, s.universalS, s.universalM, s.universalL,
+    ])).toEqual([
+      [150, 4, 3, 41, 1, 0],
+      [150, 4, 3, 1, 2, 1],
+      [150, 4, 3, 3, 2, 1],
+      [150, 4, 3, 42, 1, 0],
+      [150, 4, 3, 1, 2, 1],
+      [150, 0, 0, 2, 1, 4],
+      [150, 4, 3, 10, 16, 1],
+      [150, 4, 3, 0, 0, 0],
+    ]);
+    // 事前に在庫を確認しない場合は253,905回。端末速度に依存しない遷移数で検査する。
+    expect(result.stats.transitions).toBeLessThan(200_000);
+  });
+
+  it('万能だけで37個を作れない行の余り1を見込み、共有系統とタイプアメがある行には適用しない', () => {
+    const rows = [
+      demandRow('suicune', 245, getPokemonType(245), 515),
+      demandRow('pikachu', 25, getPokemonType(25), 37),
+      demandRow('raichu', 26, getPokemonType(26), 37),
+      demandRow('eevee', 133, getPokemonType(133), 37),
+    ];
+    const inventory = {
+      ...emptyInventory(), species: { [getCandyFamilyKey(245)]: 478, [getCandyFamilyKey(25)]: 2 },
+      typeCandy: { Normal: { s: 1, m: 0 } }, universal: { s: 60, m: 4, l: 1 },
+    };
+    expect(universalSurplusFloors(rows, inventory)).toEqual([1, 0, 0, 0]);
+    // ピカチュウとライチュウには種族アメを1個ずつ配ると両方余り0になる。
+    const options = { ...noBoost, itemCompareMode: 'surplusFirst' as const };
+    expect(solveFeasibilityForFixedRowsIfTopDownCertified(rows, inventory, options)).toBeNull();
+    const result = solveFeasibilityForFixedRows(rows, inventory, options);
+    expectFeasible(result);
+    expect(result.witness.rows.map(row => row.supply.species)).toEqual([478, 1, 1, 0]);
+  });
+
+  it('別系統で余り1が必須なら、同じ系統は種族アメを上から使った案で確定できる', () => {
+    const rows = [
+      demandRow('pikachu', 25, getPokemonType(25), 4),
+      demandRow('raichu', 26, getPokemonType(26), 3),
+      demandRow('suicune', 245, getPokemonType(245), 37, { candyDemandMet: false }),
+    ];
+    const inventory = {
+      ...emptyInventory(), species: { [getCandyFamilyKey(25)]: 1 }, universal: { s: 8, m: 1, l: 0 },
+    };
+    const options = { ...noBoost, itemCompareMode: 'surplusFirst' as const };
+    const result = solveFeasibilityForFixedRowsIfTopDownCertified(rows, inventory, options, true);
+    expectFeasible(result!);
+    expect(result.witness.rows.map(row => row.supply.species)).toEqual([1, 0, 0]);
+    const refined = refineFeasibilityWitness(result.witness, inventory, 'surplusFirst', { ...options, deadlineMs: 0 });
+    expect(refined.refineStatus).toBe('ok');
+    expect(refined.witness).toEqual(result.witness);
+  });
+
+  it('タイプSを減らして万能Lを温存できる場合は内訳を再探索する', () => {
+    const rows = [demandRow('pikachu', 25, getPokemonType(25), 104)];
+    const inventory = {
+      ...emptyInventory(), typeCandy: { Electric: { s: 1, m: 0 } }, universal: { s: 0, m: 0, l: 1 },
+    };
+    const options = { ...noBoost, itemCompareMode: 'surplusFirst' as const };
+    const result = solveFeasibilityForFixedRows(rows, inventory, options);
+    expectFeasible(result);
+    const universal = { s: 8, m: 4, l: 1 };
+    const remaining = { ...result.witness.remaining, universal: { ...universal, l: 0 } };
+    const refined = refineFeasibilityWitness({ ...result.witness, remaining }, { ...inventory, universal }, 'surplusFirst', options);
+    expect(refined.witness.rows[0].supply).toMatchObject({ typeS: 0, universalS: 8, universalM: 4, universalL: 0 });
+  });
+
+  it('余り最小で同系統の種族アメを上から使い、万能Sを最大、Lを最小にして端数を埋める', () => {
+    const rows = [
+      demandRow('pikachu', 25, 'Electric', 303),
+      demandRow('raichu', 26, 'Electric', 180, { candyDemandMet: false }),
+    ];
+    const inventory = {
+      ...emptyInventory(), species: { [getCandyFamilyKey(25)]: 300 }, universal: { s: 22, m: 2, l: 2 },
+    };
+    const options = { ...noBoost, itemCompareMode: 'surplusFirst' as const };
+    const direct = tryExactUniversalWitness(rows, inventory, options);
+    expect(direct?.rows.map(r => r.supply)).toMatchObject([
+      { species: 300, universalS: 1, universalM: 0, universalL: 0 },
+      { species: 0, universalS: 20, universalM: 1, universalL: 1 },
+    ]);
+    const full = solveFeasibilityForFixedRows(rows, inventory, options);
+    expectFeasible(full);
+    expect(direct).toEqual(full.witness);
+    expect(tryExactUniversalWitness(rows, inventory, { ...options, itemCompareMode: 'legacyImproved' })).toBeNull();
+    expect(tryExactUniversalWitness(rows, { ...inventory, typeCandy: { Electric: { s: 1, m: 0 } } }, options)).toBeNull();
+    expect(tryExactUniversalWitness([{ ...rows[0], itemsAllowed: false }], inventory, options)).toBeNull();
+  });
+
+  it('22個を万能だけでは作れないライチュウに種族アメを1個残し、通常探索と一致する', () => {
+    const rows = [
+      demandRow('pikachu', 25, 'Electric', 5),
+      demandRow('raichu', 26, 'Electric', 22, { candyDemandMet: false }),
+    ];
+    const inventory = {
+      ...emptyInventory(), species: { [getCandyFamilyKey(25)]: 3 }, universal: { s: 8, m: 1, l: 0 },
+    };
+    const options = { ...noBoost, itemCompareMode: 'surplusFirst' as const };
+    const direct = tryExactUniversalWitness(rows, inventory, options);
+    expect(direct?.rows.map(r => r.supply)).toMatchObject([
+      { species: 2, universalS: 1, universalM: 0 },
+      { species: 1, universalS: 7, universalM: 0 },
+    ]);
+    const full = solveFeasibilityForFixedRows(rows, inventory, options);
+    expectFeasible(full);
+    expect(direct).toEqual(full.witness);
+    expect(tryExactUniversalWitness(rows, { ...inventory, species: {} }, options)).toBeNull();
+  });
+
+  it('余り0の万能アメはS20個・M5個の交換余地がないときだけ内訳の再探索を省く', () => {
+    const rows = [demandRow('eevee', 133, getPokemonType(133), 100)];
+    const inventory = { ...emptyInventory(), universal: { s: 19, m: 4, l: 1 } };
+    const options = { ...noBoost, itemCompareMode: 'surplusFirst' as const };
+    const direct = tryExactUniversalWitness(rows, inventory, options)!;
+    expect(direct.rows[0].supply.universalL).toBe(1);
+    const certified = refineFeasibilityWitness(direct, inventory, 'surplusFirst', { ...options, deadlineMs: 0 });
+    expect(certified.refineStatus).toBe('ok');
+    expect(certified.witness).toEqual(direct);
+    for (const universal of [{ s: 20, m: 4, l: 1 }, { s: 19, m: 5, l: 1 }]) {
+      const remaining = { ...direct.remaining, universal: { ...universal, l: 0 } };
+      const refined = refineFeasibilityWitness({ ...direct, remaining }, { ...inventory, universal }, 'surplusFirst', options);
+      expect(refined.witness.rows[0].supply.universalL).toBe(0);
+    }
+  });
+
+  it('万能Lを上から置くとSが入り切らない場合も、通常探索なら2行目にLを置ける', () => {
+    const rows = [demandRow('eevee', 133, 'Normal', 120), demandRow('mew', 151, 'Psychic', 100)];
+    const inventory = { ...emptyInventory(), universal: { s: 40, m: 0, l: 1 } };
+    const options = { ...noBoost, itemCompareMode: 'surplusFirst' as const };
+    expect(tryExactUniversalWitness(rows, inventory, options)).toBeNull();
+    const full = solveFeasibilityForFixedRows(rows, inventory, options);
+    expectFeasible(full);
+    expect(full.witness.rows.map(r => r.supply.universalL)).toEqual([0, 1]);
+  });
+
+  it('同じ在庫を使う2案で、達成行の余りを減らせる後の案を可否判定でも残す', () => {
+    const rows = [
+      demandRow('eevee', 133, getPokemonType(133), 2),
+      demandRow('pikachu', 25, getPokemonType(25), 4),
+      demandRow('dedenne', 702, getPokemonType(702), 4, { candyDemandMet: false }),
+    ];
+    const inventory = {
+      ...emptyInventory(), typeCandy: { Electric: { s: 1, m: 0 } }, universal: { s: 3, m: 0, l: 0 },
+    };
+    const options = { ...noBoost, itemCompareMode: 'surplusFirst' as const, maxRowSurplus: 2, maxReachedSurplus: 2 };
+    // ピカチュウに万能Sを2個渡すと達成行の余りは1+2。タイプSなら1+0に収まる。
+    const actual = solveFeasibilityForFixedRows(rows, inventory, options);
+    expectFeasible(actual);
+    expect(actual.witness.rows.map(({ supply }) => [supply.typeS, supply.universalS])).toEqual([[0, 1], [1, 0], [0, 2]]);
+    expect(solveFeasibilityDecisionForFixedRows(rows, inventory, options).status).toBe('feasible');
+    expect(solveFeasibilityDecisionForFixedRows(rows, inventory, { ...options, maxReachedSurplus: 0 }).status).toBe('infeasible');
+  });
+
   it('目標到達行の余り合計上限を未達境界の余りと分けて検証する', () => {
     const inventory: CandyInventory = {
       species: {},
@@ -1245,6 +1440,70 @@ describe('fbl01d feasibility witness', () => {
     const uncertifiedRows = [demandRow('squirtle', 7, 'water', 25), demandRow('wartortle', 8, 'water', 4)];
     expect(solveFeasibilityForFixedRowsIfTopDownCertified(uncertifiedRows, sharedFamilyInventory(), options)).toBeNull();
     expectFeasible(solveFeasibilityForFixedRows(uncertifiedRows, sharedFamilyInventory(), options));
+  });
+
+  it('EXP最大でドオーとヌオーの配分を時間切れにせず、ヌオーに残り244個を使える', () => {
+    const input: LevelPlannerInput = {
+      pokemonList: [
+        { pokedexId: 711, form: 9, currentLevel: 1, targetLevel: 70, requestedBoostCandy: 1559 },
+        { pokedexId: 980, form: 0, currentLevel: 10, targetLevel: 60, requestedBoostCandy: 926 },
+        { pokedexId: 491, form: 0, currentLevel: 25, targetLevel: 60, requestedBoostCandy: 1015 },
+        { pokedexId: 195, form: 0, currentLevel: 30, targetLevel: 60, requestedBoostCandy: 0 },
+      ].map(({ pokedexId, form, ...row }, priorityIndex) => ({
+        ...row, priorityIndex, pokedexId, pokemonId: String(pokedexId), name: String(pokedexId),
+        candyFamilyKey: getCandyFamilyKey(pokedexId),
+        type: getPokemonType(pokedexId, form), expType: getPokemonExpType(pokedexId, form),
+        nature: pokedexId === 195 ? 'down' : 'normal', boostAllowed: true,
+        currentExpInLevel: 0, targetExpInLevel: 0,
+      })),
+      boost: { kind: 'full', limit: 3500 },
+      dreamShards: 12_500_000,
+      candyInventory: {
+        species: { [getCandyFamilyKey(711)]: 500, [getCandyFamilyKey(980)]: 300 },
+        typeCandy: { Ghost: { s: 12, m: 7 }, Poison: { s: 0, m: 4 }, Water: { s: 12, m: 0 } },
+        universal: { s: 410, m: 105, l: 9 },
+      },
+      options: { itemCompareMode: 'legacyImproved' },
+    };
+    const result = solveLevelPlan(input);
+    // 全在庫5401個から上3匹の必要数5157個を引いた上限に届く。
+    expect(result.performance?.boundarySearch).toMatchObject({ maxFeasibleTotalCandy: 244, selectedTotalCandy: 244 });
+    const lines = result.pokemonResults.map(row => row.reachableLine);
+    expect(lines.map(line => line.totalCandyUnitsUsed)).toEqual([1560, 927, 2670, 244]);
+    expect(lines.map(line => line.surplusCandyValue)).toEqual([0, 0, 0, 0]);
+    expect(lines[3]).toMatchObject({ level: 36, expInLevel: 472 });
+  });
+
+  it('同じ系統が毒・水・毒の順に並んでも、種族アメは元の行順で使う', () => {
+    const rows = [
+      demandRow('clodsire1', 980, getPokemonType(980), 3),
+      demandRow('quagsire', 195, getPokemonType(195), 6),
+      demandRow('clodsire2', 980, getPokemonType(980), 4),
+    ];
+    const inventory: CandyInventory = {
+      species: { [getCandyFamilyKey(195)]: 5 },
+      typeCandy: { Poison: { s: 1, m: 0 }, Water: { s: 1, m: 0 } },
+      universal: { s: 0, m: 0, l: 0 },
+    };
+    const options = { ...noBoost, itemCompareMode: 'surplusFirst' as const };
+    const result = solveFeasibilityForFixedRowsIfTopDownCertified(rows, inventory, options);
+    expectFeasible(result!);
+    expect(result.witness.rows.map(row => row.supply.species)).toEqual([3, 2, 0]);
+    expect(solveFeasibilityDecisionForFixedRows(rows, inventory, options).status).toBe('feasible');
+  });
+
+  it('異なるタイプで共有する種族アメは一度だけ数え、片方のタイプアメの余りは流用しない', () => {
+    const rows = [demandRow('clodsire', 980, 'Poison', 25), demandRow('quagsire', 195, 'Water', 10)];
+    const inventory: CandyInventory = {
+      species: { [getCandyFamilyKey(195)]: 5 },
+      typeCandy: { Poison: { s: 0, m: 2 }, Water: { s: 1, m: 0 } },
+      universal: { s: 0, m: 0, l: 0 },
+    };
+    expect(minimumCandyShortfall(rows, inventory)).toBe(1);
+    inventory.species[getCandyFamilyKey(195)] = 6;
+    expect(minimumCandyShortfall(rows, inventory)).toBe(0);
+    // 上のドオーに種族アメを使わず、全てヌオーに回して届く配分を落とさない。
+    expectFeasible(solveFeasibilityForFixedRows(rows, inventory, { ...noBoost, maxRowSurplus: 0 }));
   });
 
   it('緩和上界が不可行と判定したprefixをsolverがfeasibleにしない', () => {

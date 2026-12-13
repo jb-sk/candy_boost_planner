@@ -62,16 +62,9 @@ export type ExportImageSource = {
   rows: ExportImageRow[];
   totals: ExportImageTotals;
 
-  boostUnused: number;
-  shardsUsed: number;
-  shardsCap: number;
-
-  boostUsagePct: number;
   boostCap: number;
-  boostFillPct: number;
-
-  shardsUsagePct: number;
-  shardsFillPct: number;
+  boostUnused: number;
+  shardsCap: number;
 
   universalCandyRanking: ExportImageRankingItem[];
   universalCandyUsedTotal: ExportUniversalCandyUsed;
@@ -101,21 +94,11 @@ export type ExportImagePresentation = {
 
 // ── ExportImageModel ─────────────────────────────────────────────────
 
-export type ExportStatCardVariant = "accent" | "primary" | "danger" | "plain";
-
 export type ExportStatCard = {
   key: "boost" | "unused" | "normal" | "shards";
   label: string;
   value: string;
-  variant: ExportStatCardVariant;
-};
-
-export type ExportBar = {
-  key: "boost" | "shards";
-  usageLabel: string;
-  capLabel: string;
-  /** 0..100 に丸めた塗り幅（% の生値ではなく描画用の割合） */
-  fillPct: number;
+  sticker?: { text: string; sparkle: boolean; description: string };
 };
 
 export type ExportColumn = {
@@ -185,7 +168,6 @@ export type ExportImageModel = {
   sectionLabels: { resources: string; list: string; ranking: string; total: string };
   noStockWarning?: string;
   statCards: ExportStatCard[];
-  bars: ExportBar[];
   columns: ExportColumn[];
   rows: ExportModelRow[];
   totalRow: ExportModelTotalRow;
@@ -226,27 +208,35 @@ export function buildExportPieGeometry(
   });
 }
 
-function buildStatCards(
+export function buildStatCards(
   source: ExportImageSource,
-  isBoostMode: boolean,
   fmt: (n: number) => string,
   t: ExportImageTranslate,
 ): ExportStatCard[] {
   const cards: ExportStatCard[] = [];
+  const { boostCandy, normalCandy, shards } = source.totals;
 
-  if (isBoostMode) {
+  function sticker(kind: "boost" | "shards", used: number, cap: number) {
+    if (cap <= 0) return undefined;
+    // 残りがあるうちは、四捨五入で 100% と表示しない。
+    const full = used === cap;
+    const pct = full ? 100 : Math.min(99, Math.round(used / cap * 100));
+    const key = kind === "boost" ? "calc.boostCandyUsageAria" : "calc.shardsUsageAria";
+    return { text: `${pct}%!`, sparkle: kind === "boost" && full, description: t(key, { pct, cap: fmt(cap) }) };
+  }
+
+  if (source.boostKind !== "none") {
     cards.push({
       key: "boost",
       label: t("calc.export.sumBoostTotal"),
-      value: fmt(source.totals.boostCandy),
-      variant: "accent",
+      value: fmt(boostCandy),
+      sticker: sticker("boost", boostCandy, source.boostCap),
     });
     if (source.boostUnused > 0) {
       cards.push({
         key: "unused",
         label: t("calc.export.sumBoostUnused"),
         value: fmt(source.boostUnused),
-        variant: "danger",
       });
     }
   }
@@ -254,57 +244,17 @@ function buildStatCards(
   cards.push({
     key: "normal",
     label: t("calc.export.sumNormalTotal"),
-    value: fmt(source.totals.normalCandy),
-    variant: "plain",
+    value: fmt(normalCandy),
   });
 
   cards.push({
     key: "shards",
     label: t("calc.export.sumShardsTotal"),
-    value: fmt(source.shardsUsed),
-    variant: "primary",
+    value: fmt(shards),
+    sticker: sticker("shards", shards, source.shardsCap),
   });
 
   return cards;
-}
-
-function buildBars(
-  source: ExportImageSource,
-  isBoostMode: boolean,
-  fmt: (n: number) => string,
-  t: ExportImageTranslate,
-): ExportBar[] {
-  const bars: ExportBar[] = [];
-
-  if (isBoostMode) {
-    bars.push({
-      key: "boost",
-      usageLabel: t("calc.boostCandyUsage", { pct: source.boostUsagePct }),
-      capLabel: t("calc.cap", { cap: fmt(source.boostCap) }),
-      fillPct: clampPct(source.boostFillPct),
-    });
-  }
-
-  const shardsHasCap = source.shardsCap > 0;
-  bars.push({
-    key: "shards",
-    usageLabel: shardsHasCap
-      ? t("calc.shardsUsage", { pct: source.shardsUsagePct })
-      : t("calc.shardsUsageDash"),
-    capLabel: shardsHasCap
-      ? t("calc.cap", { cap: fmt(source.shardsCap) })
-      : t("calc.capUnset"),
-    fillPct: clampPct(source.shardsFillPct),
-  });
-
-  return bars;
-}
-
-function clampPct(pct: number): number {
-  if (!Number.isFinite(pct)) return 0;
-  if (pct < 0) return 0;
-  if (pct > 100) return 100;
-  return pct;
 }
 
 function buildColumns(isBoostMode: boolean, t: ExportImageTranslate): ExportColumn[] {
@@ -450,8 +400,7 @@ export function buildExportImageModel(
       total: t("calc.export.rankingTotal"),
     },
     noStockWarning: source.hasCandyStock ? undefined : t("calc.export.noStockWarning"),
-    statCards: buildStatCards(source, isBoostMode, fmt, t),
-    bars: buildBars(source, isBoostMode, fmt, t),
+    statCards: buildStatCards(source, fmt, t),
     columns: buildColumns(isBoostMode, t),
     rows: buildRows(source, isBoostMode, fmt),
     totalRow: buildTotalRow(source, isBoostMode, fmt),

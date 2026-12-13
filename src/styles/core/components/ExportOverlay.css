@@ -89,7 +89,6 @@
   --export-font-weight-strong: 650;
   --export-font-weight-emphasis: 750;
   --export-font-weight-display: 800;
-  --export-text-width-scale: 0.97;
   position: relative;
   width: 100%;
   min-height: 100%;
@@ -100,19 +99,11 @@
   --export-highlight: var(--accent);
   --export-highlight-rgb: var(--accent-rgb);
   --export-danger: var(--danger);
-  --bar-shards-fill: var(--bar-fill);
-  --bar-shards-fill-rgb: var(--bar-fill-rgb);
-  --export-bar-fill-opacity: 0.62;
+  --sticker-boost: #006abc;
+  --sticker-boost-ink: #ffffff;
+  --sticker-shards: #ffae00;
+  --sticker-shards-ink: #4b2b00;
 }
-
-/* Canvas 保存画像と同じ文字幅。揃え方向を起点にして余白の見え方を保つ。 */
-.exportText {
-  transform: scaleX(var(--export-text-width-scale));
-}
-
-.exportText--left { transform-origin: left center; }
-.exportText--center { transform-origin: center; }
-.exportText--right { transform-origin: right center; }
 
 /* ===== Header ===== */
 .exportHead {
@@ -287,22 +278,17 @@
   outline-offset: 2px;
 }
 
-/* ===== Summary section (stats + bars) ===== */
-.exportCalcTop {
-  padding: 0;
-  margin: 0 0 4px;
-  background: transparent;
-}
-
 /* ===== Stat cards ===== */
 .exportStats {
+  margin-bottom: 4px;
   display: flex;
   flex-wrap: wrap;
   gap: 10px;
-  margin-bottom: 20px;
 }
 
 .statCard {
+  position: relative;
+  margin-top: 14px;
   /* Half-row basis: 2 cards per line, 3rd+ wraps at same width */
   width: calc(50% - 5px);
   flex: 0 0 calc(50% - 5px);
@@ -310,24 +296,23 @@
   flex-direction: column;
   gap: 4px;
   padding: 12px 12px 10px;
-  background: rgba(var(--accent-rgb), 0.075);
   border-radius: 10px;
   box-sizing: border-box;
 }
 
-.statCard--danger {
+.statCard--unused {
   background: var(--export-card-danger-bg, rgba(var(--danger-rgb), 0.1));
 }
 
-.statCard--accent {
+.statCard--boost {
   background: var(--export-card-accent-bg, rgba(var(--accent-rgb), 0.075));
 }
 
-.statCard--plain {
+.statCard--normal {
   background: var(--export-card-plain-bg, rgba(var(--accent-rgb), 0.075));
 }
 
-.statCard--primary {
+.statCard--shards {
   background: var(--export-card-primary-bg, rgba(var(--accent-rgb), 0.075));
 }
 
@@ -349,81 +334,61 @@
   color: var(--export-card-ink, var(--ink));
 }
 
-.statCard__value--danger,
-.statCard--danger .statCard__value {
+.statCard--shards .statCard__value {
+  white-space: nowrap;
+}
+
+.statCard--unused .statCard__value {
   color: var(--export-card-danger-ink, var(--export-danger));
 }
 
-/* ===== Progress bars ===== */
-.exportBars {
-  display: grid;
-  gap: 14px;
-  margin-bottom: 6px;
-  padding: 14px 12px 16px;
-  border-radius: 10px;
-  background: rgba(var(--accent-rgb), 0.055);
-  box-sizing: border-box;
+.usageSticker {
+  box-shadow: none;
+  position: absolute;
+  top: -21px;
+  right: 1px;
+  width: 72px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+  font-family: var(--font-heading);
+  z-index: 1;
 }
 
-.exportBars--muted {
-  opacity: 0.8;
+.usageSticker svg {
+  display: block;
+  width: 100%;
+  height: auto;
+  overflow: visible;
 }
 
-.exportBarHead {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  margin-bottom: 4px;
-}
+.usageSticker__face, .usageSticker__rays { fill: var(--sticker-boost); }
+.usageSticker text { fill: var(--sticker-boost-ink); font-size: 18px; font-weight: 800; }
+.statCard--shards .usageSticker__face, .statCard--shards .usageSticker__rays { fill: var(--sticker-shards); }
+.statCard--shards .usageSticker text { fill: var(--sticker-shards-ink); }
 
-.exportBarK {
-  font-size: 13px;
-  font-weight: var(--export-font-weight-regular);
-}
-
-.exportBarK--right {
+.usageSticker__tip {
+  display: none;
+  position: absolute;
+  right: 0;
+  bottom: 100%;
+  background: #16385a;
+  color: white;
+  white-space: nowrap;
+  padding: 5px 8px;
+  border-radius: 6px;
   font-size: 12px;
-  color: var(--muted);
 }
 
-.exportBar__track {
-  position: relative;
-  height: 14px;
-  border-radius: 999px;
-  /* テーマが --export-bar-track を指定しなければ、塗りの色を薄く重ねる */
-  background: var(--export-bar-track, rgba(var(--bar-fill-rgb), 0.22));
-  overflow: hidden;
+.statCard--boost .usageSticker__tip { left: -42px; right: auto; }
+@media (max-width: 679px) {
+  .statCard--shards:nth-child(3) .usageSticker__tip { left: -42px; right: auto; }
 }
-
-.exportBar__fill {
-  position: absolute;
-  top: 0;
-  right: auto;
-  bottom: 0;
-  left: 0;
-  width: 0%;
-  border-radius: 999px;
-  background: rgba(var(--bar-fill-rgb), var(--export-bar-fill-opacity));
-}
-
-.exportBar--shards .exportBar__track {
-  background: var(--export-shards-bar-track, rgba(var(--bar-shards-fill-rgb), 0.22));
-}
-
-.exportBar--shards .exportBar__fill {
-  background: rgba(var(--bar-shards-fill-rgb), var(--export-bar-fill-opacity));
-}
-
-.exportBar__fill::after {
-  content: "";
-  position: absolute;
-  top: 50%;
-  right: 2px;
-  width: 10px;
-  height: 10px;
-  border-radius: 50%;
-  background: #fff;
-  transform: translateY(-50%);
+.usageSticker__tip.is-open { display: block; }
+@media (hover: hover) {
+  /* フォーカス後はクリックと Esc で開閉する。 */
+  .usageSticker:hover:not(:focus) .usageSticker__tip { display: block; }
 }
 
 /* ===== Pokemon list ===== */
@@ -580,7 +545,7 @@
 
 .exportList__lvWrap {
   display: inline-flex;
-  align-items: center;
+  align-items: baseline;
   gap: 4px;
   font-variant-numeric: tabular-nums;
   font-weight: var(--export-font-weight-regular);
@@ -591,11 +556,11 @@
   font-size: 0.72em;
   font-weight: var(--export-font-weight-strong);
   letter-spacing: -0.04em;
-  transform: translateY(-0.18em);
   white-space: nowrap;
 }
 
 .exportList__arrow {
+  align-self: center;
   color: var(--muted);
   font-size: 13px;
 }
@@ -750,9 +715,6 @@
   font-family: var(--font-heading);
   font-size: 28px;
   font-weight: var(--export-font-weight-emphasis);
-  transform-box: fill-box;
-  transform-origin: center;
-  transform: scaleX(var(--export-text-width-scale));
 }
 
 .exportPie__legend {
@@ -854,6 +816,8 @@
   }
 
   .exportSheet {
+    --font-body: var(--export-desktop-font, system-ui, -apple-system, sans-serif);
+    --font-heading: var(--font-body);
     max-width: 790px;
     margin: 0 auto;
     min-height: auto;
@@ -906,37 +870,24 @@
     font-size: 15px;
   }
 
-  .exportBarK {
-    font-size: 15px;
-  }
-
-  .exportBarK--right {
-    font-size: 15px;
-  }
-
-  .exportCalcTop {
-    padding: 0;
-    margin: 0;
+  .usageSticker {
+    width: 88px;
+    top: -25px;
   }
 
   .exportStats {
-    display: flex;
+    margin-bottom: 0;
     flex-wrap: nowrap;
-    gap: 10px;
   }
 
   .statCard {
-    flex: 1;
+    flex: var(--card-weight);
     min-width: 0;
-  }
-
-  .statCard--wide {
-    flex: 1.3;
   }
 
   .exportList {
     --export-list-columns:
-      minmax(0, 2.25fr) minmax(0, 1.5fr) repeat(3, minmax(0, 1fr)) minmax(0, 1.3fr);
+      minmax(0, 2.25fr) var(--export-lv-width) repeat(3, minmax(0, 1fr)) minmax(116px, 1.3fr);
     padding: 0 0 8px;
     margin: 0;
     gap: 0;
@@ -987,7 +938,7 @@
   }
 
   .exportList--normal {
-    --export-list-columns: minmax(0, 2.25fr) minmax(0, 1.5fr) minmax(0, 1fr) minmax(0, 1.3fr);
+    --export-list-columns: minmax(0, 2.25fr) var(--export-lv-width) minmax(0, 1fr) minmax(0, 1.3fr);
   }
 
   /* Reset mobile overrides on name / lv columns */
@@ -1026,7 +977,7 @@
     align-items: center;
     text-align: right;
     justify-content: flex-end;
-    padding: 10px 12px;
+    padding: 10px 8px;
   }
 
   .exportList__col.u-align-center {
@@ -1163,5 +1114,13 @@
   .exportPie__legend--compact .exportRanking__itemLabel {
     font-size: 14px;
     margin-right: 3px;
+  }
+}
+
+/* 6列表示の最小幅でも「通常アメ」「アメ合計」を1行に収める。 */
+@media (min-width: 680px) and (max-width: 739px) {
+  .exportList:not(.exportList--normal) .exportList__col.u-align-right {
+    padding-left: 3px;
+    padding-right: 3px;
   }
 }

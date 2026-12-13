@@ -49,17 +49,17 @@ function assertValidPng(buf: Buffer): { width: number; height: number } {
 // ============================================================
 // セットアップヘルパー: ゴローニャ＋スイクン条件
 // ============================================================
-async function setupGolemSuicuneCondition(page: import('@playwright/test').Page) {
+async function setupGolemSuicuneCondition(page: import('@playwright/test').Page, fullUsage = false) {
   const box = new BoxPanelPage(page);
   const calc = new CalcPanelPage(page);
   const settings = new SettingsModalPage(page);
 
   // 在庫設定：かけら4,000,000、万能S500、いわM3、アメブ残り350
   await calc.clickSettings();
-  await settings.setTotalShards('4000000');
+  await settings.setTotalShards(fullUsage ? '577388' : '4000000');
   await settings.setUniversalCandy('S', 500);
   await settings.setTypeCandy('いわ', 'M', 3);
-  await settings.setBoostCandyRemaining('350');
+  await settings.setBoostCandyRemaining(fullUsage ? '50' : '350');
   await settings.closeByButton();
 
   // --- ゴローニャを追加 ---
@@ -331,34 +331,36 @@ test.describe('05-export B. 画像出力', () => {
     await expect(exportPanel.saveImageButton).toBeEnabled();
   });
 
-  test('6b. 長押し保存ビューアの案内が狭い画面でも上端に隠れない', async ({ page }) => {
-    const exportPanel = new ExportPanelPage(page);
-    await page.setViewportSize({ width: 390, height: 500 });
-    await page.evaluate(() => {
-      Object.defineProperty(navigator, 'userAgent', {
-        configurable: true,
-        value: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X)',
-      });
-      Object.defineProperty(navigator, 'share', {
-        configurable: true,
-        value: undefined,
-      });
+  test.describe('iPhone', () => {
+    test.use({
+      userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X)',
     });
 
-    await exportPanel.clickSaveImage();
+    test('6b. 長押し保存ビューアの案内が狭い画面でも上端に隠れない', async ({ page }) => {
+      const exportPanel = new ExportPanelPage(page);
+      await page.setViewportSize({ width: 390, height: 500 });
+      await page.evaluate(() => {
+        Object.defineProperty(navigator, 'share', {
+          configurable: true,
+          value: undefined,
+        });
+      });
 
-    const viewer = page.getByTestId('export-save-viewer');
-    const hint = viewer.locator('.exportSaveViewer__hint');
-    const preview = viewer.locator('.exportSaveViewer__img');
-    // CI の低速環境では webfont 読込と Canvas 生成に5秒以上かかる場合がある。
-    await expect(viewer).toBeVisible({ timeout: 15_000 });
-    await expect(hint).toBeVisible();
-    await expect(preview).toHaveCSS('border-radius', '0px');
-    await expect(preview).toHaveCSS('box-shadow', 'none');
+      await exportPanel.clickSaveImage();
 
-    const hintBox = await hint.boundingBox();
-    expect(hintBox, '長押し保存の案内に表示領域がある').not.toBeNull();
-    expect(hintBox!.y, '長押し保存の案内が viewport 上端より下にある').toBeGreaterThanOrEqual(0);
+      const viewer = page.getByTestId('export-save-viewer');
+      const hint = viewer.locator('.exportSaveViewer__hint');
+      const preview = viewer.locator('.exportSaveViewer__img');
+      // CI の低速環境では webfont 読込と Canvas 生成に5秒以上かかる場合がある。
+      await expect(viewer).toBeVisible({ timeout: 15_000 });
+      await expect(hint).toBeVisible();
+      await expect(preview).toHaveCSS('border-radius', '0px');
+      await expect(preview).toHaveCSS('box-shadow', 'none');
+
+      const hintBox = await hint.boundingBox();
+      expect(hintBox, '長押し保存の案内に表示領域がある').not.toBeNull();
+      expect(hintBox!.y, '長押し保存の案内が viewport 上端より下にある').toBeGreaterThanOrEqual(0);
+    });
   });
 });
 
@@ -508,16 +510,9 @@ test.describe('05-export D. サマリー表示', () => {
     expect(cardCount).toBeGreaterThanOrEqual(3);
   });
 
-  test('16. プログレスバーが表示される', async ({ page }) => {
-    const exportPanel = new ExportPanelPage(page);
-    await exportPanel.expectBoostBarVisible();
-    await exportPanel.expectShardsBarVisible();
-  });
-
-  test('17. 使用率が正しく表示される', async ({ page }) => {
-    // プログレスバーのヘッダーに使用率が表示される
-    const barHead = page.locator('.exportBarHead').first();
-    await expect(barHead).toContainText('%');
+  test('16. 使用率は合計カードに重ね、横棒は表示しない', async ({ page }) => {
+    await expect(page.getByTestId('boostSticker').locator('text')).toHaveText(/^\d+%!$/);
+    await expect(page.getByTestId('export-sheet').getByRole('progressbar')).toHaveCount(0);
   });
 });
 
@@ -681,6 +676,32 @@ test.describe('05-export F. 万能アメランキング', () => {
 // ============================================================
 // G. 計算機との整合性検証（ゴローニャ＋スイクン）
 // ============================================================
+test('05-export 使用率が両方100%でもアメブだけにキラキラを表示する', async ({ page }) => {
+  await page.goto('/');
+  await setupGolemSuicuneCondition(page, true);
+  await new CalcPanelPage(page).clickExport();
+  await page.setViewportSize({ width: 320, height: 760 });
+  for (const id of ['boostSticker', 'shardsSticker']) {
+    await expect(page.getByTestId(id).locator('text')).toHaveText('100%!');
+  }
+  await expect(page.getByTestId('boostSticker').getByTestId('boostSparkles')).toBeVisible();
+  await expect(page.getByTestId('shardsSticker').getByTestId('boostSparkles')).toHaveCount(0);
+  const cards = page.getByTestId('statCard');
+  await expect(cards).toHaveCount(3);
+  const widths = await cards.evaluateAll(els => els.map(el => el.getBoundingClientRect().width));
+  expect(widths[2]).toBeCloseTo(widths[0], 0);
+  await page.getByTestId('shardsSticker').click();
+  await expect(page.getByTestId('shardsSticker').locator('.usageSticker__tip')).toBeInViewport({ ratio: 1 });
+  for (const width of [680, 1000]) {
+    await page.setViewportSize({ width, height: 900 });
+    const boxes = await cards.evaluateAll(els => els.map(el => el.getBoundingClientRect()));
+    for (const box of boxes.slice(1)) {
+      expect(box.top).toBeCloseTo(boxes[0].top, 0);
+      expect(box.width).toBeCloseTo(boxes[0].width, 0);
+    }
+  }
+});
+
 test.describe('05-export G. 計算機との整合性検証', () => {
   test.beforeEach(async ({ page }) => {
     await page.goto('/');
@@ -709,14 +730,28 @@ test.describe('05-export G. 計算機との整合性検証', () => {
     expect(value?.trim()).toBe('300');
 
     // 赤字（danger）であることを確認
-    const valueEl = card.locator('.statCard__value');
-    await expect(valueEl).toHaveClass(/statCard__value--danger/);
+    await expect(card).toHaveClass(/statCard--unused/);
   });
 
   test('30. サマリーカード：かけら合計が577,388', async ({ page }) => {
     const exportPanel = new ExportPanelPage(page);
     const value = await exportPanel.getStatCardValue('かけら合計');
     expect(value.replace(/,/g, '')).toBe('577388');
+  });
+
+  test('30a. かけら合計は画面幅に合わせて左右の余白を保ち、広げると元のサイズに戻る', async ({ page }) => {
+    const value = page.locator('.statCard--shards .statCard__value span');
+    // 計算条件に依存せず、桁区切りを含む8桁の表示を検証する。
+    await value.evaluate(el => { el.textContent = '10,645,852'; });
+    for (const width of [320, 375, 430, 640]) {
+      await page.setViewportSize({ width, height: 700 });
+      await expect.poll(() => value.evaluate(el => {
+        const card = el.closest('.statCard')!.getBoundingClientRect();
+        const text = el.getBoundingClientRect();
+        return Math.min(text.left - card.left, card.right - text.right);
+      })).toBeGreaterThanOrEqual(11.5);
+    }
+    await expect(value).toHaveCSS('font-size', '29px');
   });
 
   test('31. 合計行：アメ合計が1,550', async ({ page }) => {
@@ -741,10 +776,11 @@ test.describe('05-export G. 計算機との整合性検証', () => {
     expect(values.items).toContain('M3');
   });
 
-  test('32a. DOMはシステムフォント、画像用タイポグラフィとは太さと文字幅だけを揃える', async ({ page }) => {
+  test('32a. PCはInterとNoto Sans JPを等倍で使い、モバイルはシステムフォントを維持する', async ({ page }) => {
     const exportPanel = new ExportPanelPage(page);
-    await expect(exportPanel.sheet).toHaveCSS('font-family', /system-ui/);
-    await expect(exportPanel.rankingTitle).toHaveCSS('font-family', /system-ui/);
+    await page.setViewportSize({ width: 1000, height: 900 });
+    await expect(exportPanel.sheet).toHaveCSS('font-family', /Inter Variable.*Noto Sans JP Variable/);
+    await expect(exportPanel.rankingTitle).toHaveCSS('font-family', /Inter Variable.*Noto Sans JP Variable/);
 
     await expect(page.locator('.exportBrand__plan')).toHaveCSS('font-weight', '800');
     await expect(page.locator('.exportMonth__year')).toHaveCSS('font-weight', '650');
@@ -752,17 +788,33 @@ test.describe('05-export G. 計算機との整合性検証', () => {
     await expect(page.locator('.statCard__value').first()).toHaveCSS('font-weight', '750');
     await expect(page.locator('.exportList__name').first()).toHaveCSS('font-weight', '650');
     await expect(page.locator('.exportList__num').first()).toHaveCSS('font-weight', '550');
-    await expect(page.locator('.statCard__value').first()).toHaveCSS('transform', 'matrix(0.97, 0, 0, 1, 0, 0)');
+    await expect(page.locator('.statCard__value').first()).toHaveCSS('transform', 'none');
+    await page.setViewportSize({ width: 375, height: 800 });
+    await expect(exportPanel.sheet).toHaveCSS('font-family', /system-ui/);
   });
 
-  test('32b. Greenの育成プラン横棒はテーマ固有の色と濃さを使う', async ({ page }) => {
+  test('32b. カードの使用率と上限を確認できる', async ({ page }) => {
+    const boost = page.getByTestId('boostSticker');
+    await expect(boost.locator('text')).toHaveText('14%!');
+    await expect(page.getByTestId('shardsSticker').locator('text')).toHaveText('14%!');
+    await expect(page.getByTestId('boostSparkles')).toHaveCount(0);
+    const tip = boost.locator('.usageSticker__tip');
+    await boost.hover();
+    await expect(tip).toBeVisible();
+    await boost.click();
+    await expect(tip).toBeVisible();
+    await expect(tip).toContainText('上限 350');
+    await page.keyboard.press('Escape');
+    await expect(tip).toBeHidden();
+    await expect(boost).toBeVisible();
+  });
+
+  test('32c. Greenのステッカーにテーマ色を使う', async ({ page }) => {
     await page.evaluate(() => localStorage.setItem('candy-boost-planner:design', 'green'));
     await page.reload();
     await new CalcPanelPage(page).clickExport();
-
-    const fills = page.locator('.exportBar__fill');
-    await expect(fills.nth(0)).toHaveCSS('background-color', 'rgb(156, 203, 82)');
-    await expect(fills.nth(1)).toHaveCSS('background-color', 'rgb(108, 198, 219)');
+    await expect(page.getByTestId('boostSticker').locator('.usageSticker__face')).toHaveCSS('fill', 'rgb(156, 203, 82)');
+    await expect(page.getByTestId('shardsSticker').locator('.usageSticker__face')).toHaveCSS('fill', 'rgb(108, 198, 219)');
   });
 
   test('33. CSVに実使用アイテム内訳が含まれる', async ({ page }) => {

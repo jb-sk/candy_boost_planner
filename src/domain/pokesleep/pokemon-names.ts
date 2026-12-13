@@ -3418,7 +3418,23 @@ export function getPokemonSpecialty(pokedexId: number, form: number = 0): Pokemo
   return v === "Berries" || v === "Ingredients" || v === "Skills" || v === "All" ? v : "unknown";
 }
 
+export const sharedTypesWithoutBaseForm: Readonly<Partial<Record<number, { type: PokemonType; typeJa: string }>>> = {
+  "710": {
+    "type": "Ghost",
+    "typeJa": "ゴースト"
+  },
+  "711": {
+    "type": "Ghost",
+    "typeJa": "ゴースト"
+  },
+  "849": {
+    "type": "Poison",
+    "typeJa": "どく"
+  }
+};
+
 export function getPokemonType(pokedexId: number, form: number = 0): PokemonType {
+  if (form === 0 && sharedTypesWithoutBaseForm[pokedexId]) return sharedTypesWithoutBaseForm[pokedexId].type;
   const k = String(toIdForm(pokedexId, form));
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const v = (pokemonTypeByIdForm as any)[k];
@@ -3426,6 +3442,7 @@ export function getPokemonType(pokedexId: number, form: number = 0): PokemonType
 }
 
 export function getPokemonTypeJa(pokedexId: number, form: number = 0): string {
+  if (form === 0 && sharedTypesWithoutBaseForm[pokedexId]) return sharedTypesWithoutBaseForm[pokedexId].typeJa;
   const k = String(toIdForm(pokedexId, form));
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const v = (pokemonTypeJaByIdForm as any)[k];

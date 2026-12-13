@@ -33,13 +33,8 @@ function makeSource(overrides: Partial<ExportImageSource> = {}): ExportImageSour
     ],
     totals: { boostCandy: 50, normalCandy: 1500, totalCandy: 1550, shards: 12345 },
     boostUnused: 0,
-    shardsUsed: 12345,
     shardsCap: 4000000,
-    boostUsagePct: 65,
-    boostCap: 1000,
-    boostFillPct: 65,
-    shardsUsagePct: 1,
-    shardsFillPct: 1,
+    boostCap: 50,
     universalCandyRanking: [],
     universalCandyUsedTotal: { s: 0, m: 0, l: 0 },
     boostKind: "full",
@@ -145,17 +140,14 @@ describe("buildExportImageModel — stat cards", () => {
     expect(model.statCards.map((c) => c.key)).toEqual(["boost", "normal", "shards"]);
   });
 
-  it("boost 未使用が正のとき danger の unused カードを出す", () => {
+  it("boost 未使用が正のとき unused カードを出す", () => {
     const model = buildExportImageModel(
-      makeSource({ boostUnused: 300 }),
+      makeSource({ boostUnused: 300, boostCap: 350 }),
       jaPresentation(),
     );
     const unused = model.statCards.find((c) => c.key === "unused");
     expect(unused).toBeDefined();
-    expect(unused?.variant).toBe("danger");
     expect(unused?.value).toBe("300");
-    expect(model.statCards.find((c) => c.key === "shards")?.variant).toBe("primary");
-    expect(model.statCards.find((c) => c.key === "normal")?.variant).toBe("plain");
   });
 
   it("none モードでは boost/unused カードを出さない", () => {
@@ -167,34 +159,29 @@ describe("buildExportImageModel — stat cards", () => {
   });
 });
 
-describe("buildExportImageModel — bars", () => {
-  it("boost モードで 2 本、shards は cap 有りで usage を出す", () => {
-    const model = buildExportImageModel(makeSource(), jaPresentation());
-    expect(model.bars.map((b) => b.key)).toEqual(["boost", "shards"]);
-    const shards = model.bars.find((b) => b.key === "shards")!;
-    expect(shards.usageLabel).toBe("calc.shardsUsage(pct=1)");
-    expect(shards.capLabel).toContain("calc.cap");
+describe("buildExportImageModel — 使用率ステッカー", () => {
+  it("アメブだけが使い切りで光る", () => {
+    const { statCards } = buildExportImageModel(makeSource({ boostCap: 50, shardsCap: 12345 }), jaPresentation());
+    expect(statCards.find(c => c.key === "boost")?.sticker).toMatchObject({ text: "100%!", sparkle: true });
+    expect(statCards.find(c => c.key === "shards")?.sticker).toMatchObject({ text: "100%!", sparkle: false });
+    expect(statCards.find(c => c.key === "normal")?.sticker).toBeUndefined();
   });
 
-  it("shardsCap 0 のとき dash と capUnset を使う", () => {
-    const model = buildExportImageModel(makeSource({ shardsCap: 0 }), jaPresentation());
-    const shards = model.bars.find((b) => b.key === "shards")!;
-    expect(shards.usageLabel).toBe("calc.shardsUsageDash");
-    expect(shards.capLabel).toBe("calc.capUnset");
+  it("残り1個なら99%まで。未設定のかけらには出さない", () => {
+    const { statCards } = buildExportImageModel(makeSource({
+      totals: { boostCandy: 3499, normalCandy: 0, totalCandy: 3499, shards: 12345 },
+      boostCap: 3500, boostUnused: 1, shardsCap: 0,
+    }), jaPresentation());
+    expect(statCards.filter(c => c.sticker).map(c => c.key)).toEqual(["boost"]);
+    expect(statCards[0].sticker).toMatchObject({ text: "99%!", sparkle: false });
   });
 
-  it("none モードでは boost bar を出さず shards のみ", () => {
-    const model = buildExportImageModel(makeSource({ boostKind: "none" }), jaPresentation());
-    expect(model.bars.map((b) => b.key)).toEqual(["shards"]);
-  });
-
-  it("fillPct は 0..100 にクランプする", () => {
-    const model = buildExportImageModel(
-      makeSource({ boostFillPct: 250, shardsFillPct: -10 }),
-      jaPresentation(),
-    );
-    expect(model.bars.find((b) => b.key === "boost")!.fillPct).toBe(100);
-    expect(model.bars.find((b) => b.key === "shards")!.fillPct).toBe(0);
+  it("上限が0なら光らず、使用率も表示しない", () => {
+    const { statCards } = buildExportImageModel(makeSource({
+      totals: { boostCandy: 0, normalCandy: 0, totalCandy: 0, shards: 0 },
+      boostCap: 0, shardsCap: 0,
+    }), jaPresentation());
+    expect(statCards.every(c => !c.sticker)).toBe(true);
   });
 });
 

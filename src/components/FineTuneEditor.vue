@@ -80,11 +80,12 @@
 
     <!-- 操作は2段。どの欄でも同じ高さの段に置く -->
     <div class="fineTuneEditor__body">
-      <!-- 睡眠: 1段目に 200h〜2000h・睡眠・おひるね島、2段目にチケット・アメ在庫（睡眠・おひるね島のときだけ） -->
+      <!-- 睡眠: 1段目に 200h〜2000h・睡眠・おひるね島、2段目にチケット・アメ在庫（睡眠・おひるね島のときだけ）と累計睡眠時間 -->
       <FineTuneSleepBody
         v-if="row !== null && field === 'sleep'"
         :row="row"
         :busy="busy"
+        :fmt="fmt"
         @op="relayOp"
       />
 
@@ -167,7 +168,7 @@ const props = defineProps<{
   /** 選んだ行。何も選んでいなければ null（設定欄を出す） */
   row: FineTuneRowView | null;
   field: FineTuneField | null;
-  /** 「全体のLvを伸ばす」を求めている間。どの操作も押せなくする */
+  /** 「最適化」を求めている間。どの操作も押せなくする */
   busy: boolean;
   /** 選んだポケモン（何も選んでいないときは設定）が開いた時点から変わっている（リセットで開いた時点へ戻せる） */
   canReset: boolean;

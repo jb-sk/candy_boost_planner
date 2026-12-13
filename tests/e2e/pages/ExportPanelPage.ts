@@ -39,10 +39,6 @@ export class ExportPanelPage {
   // === サマリーカード ===
   readonly statCards: Locator;
 
-  // === プログレスバー ===
-  readonly boostBar: Locator;
-  readonly shardsBar: Locator;
-
   // === リスト ===
   readonly listHead: Locator;
   readonly listRows: Locator;
@@ -79,10 +75,6 @@ export class ExportPanelPage {
 
     // サマリーカード
     this.statCards = page.getByTestId('statCard');
-
-    // プログレスバー
-    this.boostBar = page.getByTestId('boostBar');
-    this.shardsBar = page.getByTestId('shardsBar');
 
     // リスト
     this.listHead = page.getByTestId('listHead');
@@ -295,14 +287,5 @@ export class ExportPanelPage {
       pct: pct.trim(),
       items: items.trim(),
     };
-  }
-
-  // === プログレスバー検証 ===
-  async expectBoostBarVisible(): Promise<void> {
-    await expect(this.boostBar).toBeVisible();
-  }
-
-  async expectShardsBarVisible(): Promise<void> {
-    await expect(this.shardsBar).toBeVisible();
   }
 }

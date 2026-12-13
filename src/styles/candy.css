@@ -90,6 +90,10 @@
    表の線・淡い下地は水色（--accent-rgb）、表の文字は濃い水色（--accent。白地で 4.7）。
    見出しの印・日付は濃い桜（--export-highlight。白地で 4.9）。 */
 .exportSheet {
+  --sticker-boost: #ff7d9e;
+  --sticker-boost-ink: #500d29;
+  --sticker-shards: #5ec8d0;
+  --sticker-shards-ink: #073839;
   --accent: #1f7f88;
   --accent-rgb: 94, 200, 208;
   --danger: #d93636;
@@ -100,11 +104,6 @@
   --export-card-plain-bg: #d4f1f3;
   --export-card-primary-bg: #fff1cc;
   --export-card-danger-bg: #ffe1d9;
-  --bar-fill: #ff7d9e;
-  --bar-fill-rgb: 255, 125, 158;
-  --bar-shards-fill: #5ec8d0;
-  --bar-shards-fill-rgb: 94, 200, 208;
-  --export-bar-fill-opacity: 1;
   --pie-0: #ff7d9e;
   --pie-1: #5ec8d0;
   --pie-2: #f5c65a;
@@ -183,7 +182,7 @@
   --accent-strong: #1f79a8;
   --calc-sticky-background: var(--paper);
   --calc-sticky-tint: rgba(var(--candy-aqua-rgb), 0.13);
-  /* かけらの横棒は育成プランと同じ水色。背景はプランと同じく水色を 22% 重ねた色 */
+  /* かけらの横棒は水色。背景は水色を 22% 重ねた色 */
   --calc-shards-bar-fill: #5ec8d0;
   --calc-shards-bar-fill-rgb: 94, 200, 208;
   --calc-shards-bar-track: #dcf3f5;

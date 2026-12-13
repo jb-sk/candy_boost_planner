@@ -4,8 +4,8 @@
 
 /* ===== Variables ===== */
 :root {
-  /* テンキーのリセットキー（C と見分ける色。黄色（育成プランの合計カード・かけらの横棒））。下地 bg・枠と厚み rgb・記号 ink */
-  /* 育成プランのカード #fff0c9 のままでは薄かったので、色相はそのまま明度を 89% → 82% に下げた */
+  /* テンキーのリセットキー（C と見分ける色。黄色（育成プランの合計カード・かけらのステッカー））。下地 bg・枠と厚み rgb・記号 ink */
+  /* リセットキーは山吹色の明度を 82% にして視認性を確保。 */
   --numKeypad-reset-bg: #ffe6a5;
   --numKeypad-reset-rgb: 242, 169, 34;
   --numKeypad-reset-ink: #352f2b;
@@ -242,7 +242,7 @@ body {
 .calcSticky {
   --calc-sticky-background: var(--surface-alt);
   --calc-sticky-tint: transparent;
-  /* 横棒は育成プランと同じ「アメブ＝オレンジ・かけら＝山吹」にそろえる。かけらの背景はプランと同じく山吹を 22% 重ねた色 */
+  /* 横棒は「アメブ＝オレンジ・かけら＝山吹」にそろえる。かけらの背景は山吹を 22% 重ねた色 */
   --bar-fill: #ff7a1a;
   --bar-fill-rgb: 255, 122, 26;
   --calc-shards-bar-fill: #f2a922;
@@ -357,6 +357,10 @@ body {
    合計カードは4色に分ける（オレンジ・藍・若草・山吹）。アメブ未使用は計算機と同じく不足の藍で示す
    （赤は破壊的操作だけに使い、オレンジとも混ざらない）。 */
 .exportSheet {
+  --sticker-boost: #ff7a1a;
+  --sticker-boost-ink: #452000;
+  --sticker-shards: #f2a922;
+  --sticker-shards-ink: #442600;
   --ink: #1a1714;
   --ink-rgb: 26, 23, 20;
   --accent: #cc440e;
@@ -365,15 +369,11 @@ body {
   --export-highlight-rgb: var(--ink-rgb);
   --danger: var(--booklet-shortage);
   --danger-rgb: var(--booklet-shortage-rgb);
-  --export-card-accent-bg: #ffe3cc;
+  --export-card-label: #59483b;
+  --export-card-accent-bg: #ffd2ad;
   --export-card-danger-bg: #deebf7;
   --export-card-plain-bg: #e2f0dc;
-  --export-card-primary-bg: #fff0c9;
-  --bar-fill: #ff7a1a;
-  --bar-fill-rgb: 255, 122, 26;
-  --bar-shards-fill: #f2a922;
-  --bar-shards-fill-rgb: 242, 169, 34;
-  --export-bar-fill-opacity: 1;
+  --export-card-primary-bg: #ffe398;
   --pie-0: #ff7a1a;
   --pie-1: #f2a922;
   --pie-2: #5fae6b;
