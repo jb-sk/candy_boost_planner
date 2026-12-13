@@ -3,14 +3,15 @@
  * 下書きは行一覧そのもの。各 op は今の下書きの行に計算機と同じ関数を当てて、その行だけを差し替える。
  * 動かせるのは目標Lv・アメブ（アメブ目標Lv・最小限のアメブ・再割当を含む）・アメの数・睡眠目標・順番と、
  * 行の詳細で現在Lv・あとEXP・ニックネーム（行の個体。ニックネームは `nicknames` に持ち、行の表示名も変える）・
+ * 睡眠の欄で累計睡眠時間（行の個体）・
  * 種族アメの在庫（進化系ごと。下書きの間は `speciesCandy` に持ち、評価のときだけ使う）と、計算機からの削除。
- * 「全体のLvを伸ばす」は、まとめて求めた行一覧を1つの op で入れる。
+ * 「最適化」は、まとめて求めた行一覧を1つの op で入れる。
  * 何も選んでいないときの設定欄で、全体の設定（最小限のアメブ・既定のアメブ目標Lv）とかけら・万能アメの在庫も動かせる
- * （下書きの間は `settings` に持ち、評価のときだけ使う。既定のアメブ目標Lvは、自動の行をすぐ新しい既定で配り直す）。
+ * （下書きの間は `settings` に持ち、評価のときだけ使う。既定のアメブ目標Lvは、計算機の「アメブ再割当」と同じく全員をすぐ新しい既定で配り直す）。
  * アメの数を変えた行は個数指定の行になる（元の数に戻すと元の行に戻る）。個数指定の行も、計算機と同じくアメブを別に動かせる
  * （アメブはアメの数の内訳。アメブを動かすとアメの数の記録は外れ、元の数に戻しても元の行には戻らない）。
  * 目標Lvは計算機と同じく個数指定を上書きする（選ぶと個数指定とアメの数の記録が外れる）。
- * 行の詳細で、「全体のLvを伸ばす」にアメブを動かさせない行（固定、`boostLocks`）を選べる。固定はシンプルを開いている間だけで、
+ * 行の詳細で、「最適化」にアメブを動かさせない行（固定、`boostLocks`）を選べる。固定はシンプルを開いている間だけで、
  * 計算機へは書かない（適用するものが無いので、固定だけを変えた下書きは空のまま）。手ではこれまでどおり動かせる。
  * ストア・Vue を import しない。ストアの関数は `FineTuneDeps` で受け取る。
  */
@@ -71,7 +72,7 @@ export interface FineTuneState {
    * 行の title（表示名）は op のときに下書きの行へ入れ、適用でこの名前を個体へ書く
    */
   nicknames: Readonly<Record<string, string>>;
-  /** 「全体のLvを伸ばす」にアメブを動かさせない行（行の ID）。シンプルを開いている間だけで、適用しない */
+  /** 「最適化」にアメブを動かさせない行（行の ID）。シンプルを開いている間だけで、適用しない */
   boostLocks: BoostLocks;
 }
 
@@ -80,6 +81,8 @@ export type BoostLocks = Readonly<Record<string, true>>;
 
 /** 種族アメの在庫の上限（テンキーで打てる7桁） */
 export const SPECIES_CANDY_MAX = 9_999_999;
+/** 累計睡眠時間の上限（テンキーで打てる5桁。睡眠目標は最大 2000h） */
+export const SLEEP_HOURS_MAX = 99_999;
 /** 万能アメの在庫の上限（種族アメと同じ7桁） */
 export const UNIVERSAL_CANDY_MAX = 9_999_999;
 /** かけら在庫の上限（計算機の設定と同じ9桁） */
@@ -103,16 +106,17 @@ export type FineTuneOp =
   | { kind: "boostMinimize"; rowId: string; on: boolean }
   /** アメブの再割当（手で入れた個数を自動の値へ戻し、残枠から配り直す。計算機の行の ↺ と同じ） */
   | { kind: "boostReset"; rowId: string }
-  /** 行の詳細: 現在Lv（あとEXPは「次Lvまで全部」へ戻る）・あとEXP（行の個体） */
+  /** 行の詳細: 現在Lv（あとEXPは「次Lvまで全部」へ戻る）・あとEXP、睡眠の欄: 累計睡眠時間（どれも行の個体） */
   | { kind: "srcLevelSet"; rowId: string; level: number }
   | { kind: "expRemainingSet"; rowId: string; exp: number }
+  | { kind: "sleepHoursSet"; rowId: string; hours: number }
   /** 行の詳細: その行の進化系の種族アメの在庫 */
   | { kind: "stockSet"; rowId: string; count: number }
   /** 行の詳細: ニックネーム（ボックスの個体の名前。空にすると種族名の表示に戻る） */
   | { kind: "nicknameSet"; rowId: string; nickname: string }
   /** 行の詳細: 計算機から削除（適用で計算機の行から外す。ボックスの個体は消さない） */
   | { kind: "removeRow"; rowId: string }
-  /** 行の詳細: 「全体のLvを伸ばす」にアメブを動かさせない（固定）。開いている間だけ */
+  /** 行の詳細: 「最適化」にアメブを動かさせない（固定）。開いている間だけ */
   | { kind: "boostLockSet"; rowId: string; on: boolean }
   /**
    * 調整バーのリセット。その行（とアメの数の記録・その行の進化系の在庫）を、調整バーで編集を始める前の値へ戻す。
@@ -120,7 +124,7 @@ export type FineTuneOp =
    */
   | { kind: "revertRow"; rowId: string; row: CalcRow; candyRecord: CandyRecord | undefined; stock?: { familyKey: string; count: number | undefined } }
   /**
-   * 「全体のLvを伸ばす」で求めた行一覧を入れる。`fromVersion` の下書きから求めたもので、
+   * 「最適化」で求めた行一覧を入れる。`fromVersion` の下書きから求めたもので、
    * その後に下書きが変わっていれば入れない。行の顔ぶれと順番は変えられない（アメブだけを変えた行一覧）。
    */
   | { kind: "raise"; rows: readonly CalcRow[]; fromVersion: number }
@@ -130,13 +134,13 @@ export type FineTuneOp =
 export type FineTuneSettingsOp =
   /** 全体の最小限のアメブ（計算機の設定「目標Lvに届く最小限のアメブ個数にする」） */
   | { kind: "minimizeBoostSet"; on: boolean }
-  /** 既定のアメブ目標Lv（null は目標Lvと同じ）。自動の行は、すぐ新しい既定で配り直す */
+  /** 既定のアメブ目標Lv（null は目標Lvと同じ）。計算機の「アメブ再割当」と同じく、すぐ全員を新しい既定で配り直す */
   | { kind: "defaultBoostLevelSet"; level: number | null }
   /** かけら在庫 */
   | { kind: "shardsSet"; count: number }
   /** 万能アメの在庫 */
   | { kind: "universalCandySet"; size: UniversalCandySize; count: number }
-  /** 設定を開いた時点へ戻す（既定のアメブ目標Lvで配り直した自動の行も、開いた時点の既定で配り直す） */
+  /** 設定を開いた時点へ戻す（既定のアメブ目標Lvを変えていたら、全員を開いた時点の既定で配り直す） */
   | { kind: "settingsReset" };
 
 const SETTINGS_OP_KINDS: ReadonlySet<FineTuneOp["kind"]> = new Set([
@@ -155,9 +159,9 @@ function isSettingsOp(op: FineTuneOp): op is FineTuneSettingsOp {
 export interface FineTuneDeps {
   /** `speciesCandy` は下書きで変えた種族アメの在庫（`FineTuneState.speciesCandy`） */
   evaluateRows(rowList: readonly CalcRow[], speciesCandy?: SpeciesCandyOverride): EvaluatedRows;
-  /** 計算機の現在Lv・あとEXPの欄で入れたときと同じ行一覧（変わらなければ同じ配列） */
+  /** 計算機の現在Lv・あとEXP・累計睡眠時間の欄で入れたときと同じ行一覧（変わらなければ同じ配列） */
   withRowIndividual(rowList: readonly CalcRow[], rowId: string, patch: RowIndividualPatch): readonly CalcRow[];
-  /** 行の個体（現在Lv・あとEXP）を変えられるか（リンク切れの行は不可） */
+  /** 行の個体（現在Lv・あとEXP・累計睡眠時間）を変えられるか（リンク切れの行は不可） */
   canEditIndividual(row: CalcRow): boolean;
   /** 行の種族アメの進化系のキー（種族不明の行は undefined） */
   speciesCandyFamilyOf(row: CalcRow): string | undefined;
@@ -179,8 +183,8 @@ export interface FineTuneDeps {
   canMinimizeBoostFor(row: CalcRow): boolean;
   withBoostCandyReset(row: CalcRow, rowList: readonly CalcRow[]): CalcRow;
   /**
-   * 既定のアメブ目標Lvを `level` にしたとき、自動の行（アメブ個数も目標Lvも選んでいない行）を上から「再割当」と同じ手順で
-   * 配り直した行一覧（変わらない行は同じ参照）。`settings` はその間に使うほかの設定（省略時は今の下書きの設定）。
+   * 既定のアメブ目標Lvを `level` にして、計算機の「アメブ再割当」と同じく全員を上から配り直した行一覧
+   * （変わらない行は同じ参照）。`settings` はその間に使うほかの設定（省略時は今の下書きの設定）。
    */
   withDefaultBoostReachLevelRows(rowList: readonly CalcRow[], level: number | null, settings?: CalcSettingsOverride): readonly CalcRow[];
 }
@@ -209,9 +213,9 @@ export type RejectReason =
    * アメが足りなくても入れられる（計算機と同じ。届かない行は既定のアメブ目標Lvを使い、画面で知らせる）
    */
   | "minimizeUnavailable"
-  /** 個体を変えられない行（リンク切れ）の現在Lv・あとEXP、種族不明の行の在庫 */
+  /** 個体を変えられない行（リンク切れ）の現在Lv・あとEXP・累計睡眠時間、種族不明の行の在庫 */
   | "individualLocked"
-  /** 「全体のLvを伸ばす」を求めている間に下書きが変わった */
+  /** 「最適化」を求めている間に下書きが変わった */
   | "stale"
   /** 最後の1匹の計算機からの削除（行が無いとプレビューを計算できない） */
   | "lastRow";
@@ -314,7 +318,7 @@ export function canAdjustTarget(row: CalcRow): boolean {
 }
 
 /**
- * 機械（全体のLvを伸ばす）がアメブを動かしてよい行。
+ * 機械（最適化）がアメブを動かしてよい行。
  * 個数指定の行は外す。アメの数をユーザーが決めた行で、アメブを動かすとその行の到達Lv（個数から決まる目標Lv）が変わるため。
  * アメ在庫の睡眠目標の行（`stockOnly`）は、在庫が足りて睡眠前のアメ担当分（T'）に届いている行だけ（`stockReachesTarget`、S75）。
  * この行の到達は T' のまま動かさず、アメブを変えると使うアメの数が変わる（増やせば余った在庫が下の同じ進化系の行へ回る）。
@@ -495,7 +499,10 @@ function preferBaseRow(baseRows: readonly CalcRow[], row: CalcRow): CalcRow {
 }
 
 function preferBase(baseRow: CalcRow | undefined, row: CalcRow): CalcRow {
-  return baseRow === undefined || baseRow === row || JSON.stringify(baseRow) !== JSON.stringify(row) ? row : baseRow;
+  if (baseRow === undefined || baseRow === row) return row;
+  // 旧データの累計睡眠時間の未設定と 0 は同じ。キーの追加位置にも依存しないようにする。
+  const comparable = ({ sleepHours = 0, ...rest }: CalcRow) => JSON.stringify({ ...rest, sleepHours });
+  return comparable(baseRow) === comparable(row) ? baseRow : row;
 }
 
 /** 下書きでのその進化系の種族アメの在庫（変えていなければストアの値） */
@@ -539,6 +546,8 @@ export function coalesceKeyOf(op: FineTuneOp): string | undefined {
       return `srcLevel:${op.rowId}`;
     case "expRemainingSet":
       return `exp:${op.rowId}`;
+    case "sleepHoursSet":
+      return `sleepHours:${op.rowId}`;
     case "stockSet":
       return `stock:${op.rowId}`;
     case "defaultBoostLevelSet":
@@ -739,21 +748,28 @@ export function reduceFineTune(
       return advanced(state, { boostLocks: withKey(state.boostLocks, row.id, op.on ? true : undefined) });
     }
     case "srcLevelSet":
-    case "expRemainingSet": {
+    case "expRemainingSet":
+    case "sleepHoursSet": {
       if (!deps.canEditIndividual(row)) return { rejected: "individualLocked" };
-      const requested = op.kind === "srcLevelSet" ? op.level : op.exp;
+      const requested = op.kind === "srcLevelSet" ? op.level : op.kind === "expRemainingSet" ? op.exp : op.hours;
       if (!Number.isFinite(requested)) return { rejected: "invalidValue" };
-      const patch = op.kind === "srcLevelSet" ? { level: requested } : { expRemaining: requested };
-      const rows = deps.withRowIndividual(state.rows, row.id, patch);
-      if (rows === state.rows) return { state };
+      const patch: RowIndividualPatch = op.kind === "srcLevelSet"
+        ? { level: requested }
+        : op.kind === "expRemainingSet"
+          ? { expRemaining: requested }
+          : { sleepHours: clampToRange(requested, { min: 0, max: SLEEP_HOURS_MAX }) };
+      const edited = deps.withRowIndividual(state.rows, row.id, patch);
+      if (edited === state.rows) return { state };
+      const preferred = preferBaseRow(base.rows, edited[index]!);
+      const rows = preferred === edited[index] ? edited : replaceRowAt(edited, index, preferred);
       const record = state.candyRecords[row.id];
       if (record === undefined) return advanced(state, { rows });
       // 現在Lvを変えると個数指定が外れる（計算機と同じ）。アメの数の記録も外す
       if (op.kind === "srcLevelSet" || rows[index]!.candyTarget === undefined) {
         return advanced(state, { rows, candyRecords: omitKey(state.candyRecords, row.id) });
       }
-      // あとEXPだけなら個数指定は残るので、記録の「変える前の行」にも同じ変更を当てる（元の数に戻したとき、変えたあとEXPのまま戻る）
-      const before = deps.withRowIndividual(replaceRowAt(state.rows, index, record.before), row.id, patch)[index]!;
+      // あとEXP・累計睡眠時間だけなら個数指定は残るので、記録の「変える前の行」にも同じ変更を当てる（元の数に戻したとき、変えた値のまま戻る）
+      const before = preferBaseRow(base.rows, deps.withRowIndividual(replaceRowAt(state.rows, index, record.before), row.id, patch)[index]!);
       return advanced(state, { rows, candyRecords: { ...state.candyRecords, [row.id]: { ...record, before } } });
     }
     case "stockSet": {
@@ -778,7 +794,7 @@ export function reduceFineTune(
   }
 }
 
-/** 設定欄の op。行を変えるのは既定のアメブ目標Lv（自動の行を配り直す）と、それを戻す設定のリセットだけ */
+/** 設定欄の op。行を変えるのは既定のアメブ目標Lv（全員を配り直す）と、それを戻す設定のリセットだけ */
 function reduceSettings(
   base: FineTuneBase,
   state: FineTuneState,
@@ -797,7 +813,12 @@ function reduceSettings(
       const level = normalizeDefaultBoostReachLevel(op.level);
       if (level === current.defaultBoostReachLevel) return { state };
       const rows = preferBaseRows(base.rows, deps.withDefaultBoostReachLevelRows(state.rows, level));
-      return advanced(state, { rows, settings: withSetting(base, state.settings, "defaultBoostReachLevel", level) });
+      return advanced(state, {
+        rows,
+        // 数値が同じ行も、元のアメ数へ戻したときに再割当前の指定が復活しないよう記録を外す。
+        candyRecords: {},
+        settings: withSetting(base, state.settings, "defaultBoostReachLevel", level),
+      });
     }
     case "shardsSet": {
       if (!Number.isFinite(op.count)) return { rejected: "invalidValue" };
@@ -814,11 +835,10 @@ function reduceSettings(
     }
     case "settingsReset": {
       if (Object.keys(state.settings).length === 0) return { state };
-      // 既定のアメブ目標Lvを変えていたら、自動の行を開いた時点の設定で配り直す
-      const rows = state.settings.defaultBoostReachLevel === undefined
-        ? state.rows
-        : preferBaseRows(base.rows, deps.withDefaultBoostReachLevelRows(state.rows, base.settings.defaultBoostReachLevel, base.settings));
-      return advanced(state, { rows, settings: {} });
+      // 既定のアメブ目標Lvを変えていたら、全員を開いた時点の設定で配り直す
+      if (state.settings.defaultBoostReachLevel === undefined) return advanced(state, { settings: {} });
+      const rows = preferBaseRows(base.rows, deps.withDefaultBoostReachLevelRows(state.rows, base.settings.defaultBoostReachLevel, base.settings));
+      return advanced(state, { rows, candyRecords: {}, settings: {} });
     }
   }
 }

@@ -1,5 +1,5 @@
 <template>
-  <!-- 睡眠: 1段目に 200h〜2000h・睡眠・おひるね島、2段目にチケット・アメ在庫（睡眠・おひるね島のときだけ） -->
+  <!-- 睡眠: 1段目に 200h〜2000h・睡眠・おひるね島、2段目にチケット・アメ在庫（睡眠・おひるね島のときだけ）と累計睡眠時間の欄 -->
   <div class="fineTuneEditor__line">
     <div class="fineTuneEditor__options" data-testid="fine-tune-editor-sleep" role="group" :aria-label="t('calc.fineTune.field.sleep')">
       <button
@@ -43,6 +43,24 @@
         @click="toggleSleep('stock')"
       ><span class="fineTuneEditor__toggleIcon" aria-hidden="true">{{ SLEEP_STOCK_EMOJI }}</span>{{ t("calc.fineTune.sleepOption.stock") }}</button>
     </div>
+    <!-- 累計睡眠時間（個体。計算機の睡眠目標の「(累計 ○h)」と同じ値）。右に寄せ、チップの残りの幅に収める。
+         OK でボックスの個体へ書く。リンク切れの行は変えられない -->
+    <label
+      class="fineTuneEditor__prop fineTuneEditor__sleepHours"
+      :class="{ 'fineTuneEditor__prop--changed': sleepHours.value !== sleepHours.base, 'fineTuneEditor__prop--disabled': !row.individual.editable }"
+    >
+      <span class="fineTuneEditor__propLabel">{{ sleepHoursLabel }}</span>
+      <FineTuneNumberInput
+        class="fineTuneEditor__propInput"
+        data-testid="fine-tune-editor-sleep-hours"
+        :value="sleepHours.value"
+        :input-label="t('calc.fineTune.inputAria', { field: sleepHoursLabel, name: row.title })"
+        :max-length="5"
+        :disabled="busy || !row.individual.editable"
+        :fmt="fmt"
+        @commit="(hours) => emit('op', { kind: 'sleepHoursSet', rowId: row.id, hours })"
+      />
+    </label>
   </div>
 </template>
 
@@ -54,14 +72,16 @@ import type { FineTuneRowView } from "../domain/fine-tune/rowView";
 import { SLEEP_TARGET_HOURS_OPTIONS } from "../domain/types";
 import { sleepTargetOfChoice, type SleepTargetChoice } from "../domain/sleep-target";
 import { SLEEP_STOCK_EMOJI, SLEEP_TICKET_EMOJI, sleepTargetText } from "../utils/fineTuneView";
+import FineTuneNumberInput from "./FineTuneNumberInput.vue";
 
 /**
- * 調整バーの操作の2段のうち、睡眠の欄（選択肢とチケット・アメ在庫のトグル）。
- * 選んだ睡眠目標は `sleepSet` の op で親へ返す（反映は親の下書き）。
+ * 調整バーの操作の2段のうち、睡眠の欄（選択肢とチケット・アメ在庫のトグル、累計睡眠時間）。
+ * 選んだ睡眠目標は `sleepSet`、累計睡眠時間は `sleepHoursSet` の op で親へ返す（反映は親の下書き）。
  */
 const props = defineProps<{
   row: FineTuneRowView;
   busy: boolean;
+  fmt: (n: number) => string;
 }>();
 
 const emit = defineEmits<{
@@ -69,6 +89,9 @@ const emit = defineEmits<{
 }>();
 
 const { t } = useI18n();
+
+const sleepHours = computed(() => props.row.individual.sleepHours);
+const sleepHoursLabel = computed(() => t("calc.sleep.currentSleepHours"));
 
 /** 睡眠の選択肢。`key` は E2E の data-option（none・h200〜h2000・sleep・nap）。`short` はとても狭い幅での名前 */
 interface SleepOption {

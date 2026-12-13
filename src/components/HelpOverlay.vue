@@ -6,83 +6,82 @@
         <button class="modal__close" type="button" @click="$emit('close')" :aria-label="t('common.close')">×</button>
       </header>
       <div class="modal__body" data-testid="help-panel-usage">
-        <section class="section section--basic">
-          <h3>{{ t("help.basic.title") }}</h3>
-          <dl class="helpDl helpDl--table">
-            <dt>{{ t("help.basic.addTitle") }}</dt>
-            <dd>{{ t("help.basic.addDesc") }}</dd>
-            <dt>{{ t("help.basic.usageTitle") }}</dt>
-            <dd>{{ t("help.basic.usageDesc") }}</dd>
-            <dt>{{ t("help.basic.stockTitle") }}</dt>
-            <dd>{{ t("help.basic.stockDesc") }}</dd>
-            <dt>{{ t("settings.defaultBoostReachLevelLabel") }}</dt>
-            <dd>{{ t("settings.defaultBoostReachLevelHelp") }}</dd>
-            <dt>{{ t("settings.minimizeBoostLabel") }}</dt>
-            <dd>{{ t("settings.minimizeBoostHelp") }}</dd>
-            <dt>{{ t("help.basic.sleepTitle") }}</dt>
-            <dd>{{ t("help.basic.sleepDesc") }}</dd>
-            <dt>{{ t("help.basic.tabSettingsTitle") }}</dt>
-            <dd>{{ t("help.basic.tabSettingsDesc") }}</dd>
-            <dt>{{ t("help.basic.orderTitle") }}</dt>
-            <dd>{{ t("help.basic.orderDesc") }}</dd>
-            <dt>{{ t("help.basic.resultTitle") }}</dt>
-            <dd>{{ t("help.basic.resultDesc") }}</dd>
-            <dt>{{ t("help.basic.summaryTitle") }}</dt>
-            <dd>{{ t("help.basic.summaryDesc") }}</dd>
-            <dt>{{ t("help.basic.exportTitle") }}</dt>
-            <dd>{{ t("help.basic.exportDesc") }}</dd>
-            <dt>{{ t("help.basic.dataTitle") }}</dt>
-            <dd>{{ t("help.basic.dataDesc") }}</dd>
-            <dt>{{ t("help.basic.backupTitle") }}</dt>
-            <dd>{{ t("help.basic.backupDesc") }}</dd>
-            <dt>{{ t("help.basic.themeTitle") }}</dt>
-            <dd>{{ t("help.basic.themeDesc") }}</dd>
-          </dl>
-        </section>
-
-        <section class="section section--purpose">
-          <h3>{{ t("help.purpose.title") }}</h3>
-          <dl class="helpDl helpDl--stacked">
-            <dt>{{ t("help.purpose.targetTitle") }}</dt>
-            <dd>{{ t("help.purpose.targetDesc") }}</dd>
-            <dt>{{ t("help.purpose.simulateTitle") }}</dt>
-            <dd>{{ t("help.purpose.simulateDesc") }}</dd>
-            <dt>{{ t("help.purpose.sleepTitle") }}</dt>
-            <dd>{{ t("help.purpose.sleepDesc") }}</dd>
-            <dt>{{ t("help.purpose.napTitle") }}</dt>
-            <dd>{{ t("help.purpose.napDesc") }}</dd>
-          </dl>
-        </section>
-
-        <!-- モード名と各説明は settings.* を参照する。設定のツールチップと同じ文言を出すため、
-             ここで help.* に写しを作らない。 -->
-        <section class="section section--allocation">
-          <h3>{{ t("help.allocation.title") }}</h3>
-          <dl class="helpDl helpDl--table">
-            <dt>{{ t("settings.itemCompareModeSurplusFirst") }}</dt>
-            <dd>{{ t("settings.itemCompareModeSurplusFirstHelp") }}</dd>
-            <dt>{{ t("settings.itemCompareModeSurplusGateFirst") }}</dt>
-            <dd>{{ t("settings.itemCompareModeSurplusGateFirstHelp") }}</dd>
-            <dt>{{ t("settings.itemCompareModeLegacyImproved") }}</dt>
-            <dd>{{ t("settings.itemCompareModeLegacyImprovedHelp") }}</dd>
-          </dl>
-          <p class="section__note">{{ t("help.allocation.bagNote") }}</p>
+        <section class="section">
+          <h3>{{ t("help.results.title") }}</h3>
+          <ul>
+            <li><strong>{{ t("calc.row.required") }}</strong> {{ t("help.results.target") }}</li>
+            <li><strong>{{ t("calc.row.used") }}</strong> {{ t("help.results.reachable") }}</li>
+          </ul>
+          <p>{{ t("help.results.amount") }}</p>
         </section>
 
         <section class="section">
-          <h3>{{ t("help.itemPriority.title") }}</h3>
+          <h3>{{ t("help.order.title") }}</h3>
+          <p>{{ t("help.order.desc") }}</p>
+        </section>
+
+        <section class="section">
+          <h3>{{ t("help.reassign.title") }}</h3>
+          <p>{{ t("help.reassign.desc") }}</p>
+          <p>{{ t("help.reassign.reset") }}</p>
+          <p>{{ t("help.reassign.minimum") }}</p>
+        </section>
+
+        <section class="section">
+          <h3>{{ t("help.optimize.title") }}</h3>
+          <p>{{ t("help.optimize.desc") }}</p>
+          <p>{{ t("help.optimize.saving") }}</p>
+          <p>{{ t("help.optimize.lock") }}</p>
+        </section>
+
+        <section class="section">
+          <h3>{{ t("help.allocation.title") }}</h3>
+          <p>{{ t("help.allocation.desc") }}</p>
+          <p><strong>{{ t("help.allocation.priority") }}</strong></p>
+          <p>{{ t("help.allocation.items") }}</p>
+          <p>{{ t("help.allocation.carryover") }}</p>
+          <p>{{ t("help.allocation.policy") }}</p>
           <ul>
-            <li>{{ t("help.itemPriority.item1") }}</li>
-            <li>{{ t("help.itemPriority.item2") }}</li>
-            <li>{{ t("help.itemPriority.item3") }}</li>
-            <li class="itemPriority__note">{{ t("help.itemPriority.note1") }}</li>
-            <li class="itemPriority__note">{{ t("help.itemPriority.note2") }}</li>
+            <li><strong>{{ t("settings.itemCompareModeSurplusFirst") }}</strong> {{ t("help.allocation.surplus") }}</li>
+            <li><strong>{{ t("settings.itemCompareModeSurplusGateFirst") }}</strong> {{ t("help.allocation.balanced") }}</li>
+            <li><strong>{{ t("settings.itemCompareModeLegacyImproved") }}</strong> {{ t("help.allocation.exp") }}</li>
+          </ul>
+          <p>{{ t("help.allocation.fallback") }}</p>
+          <p>{{ t("help.allocation.optimizationScope") }}</p>
+          <p>{{ t("help.allocation.bag") }}</p>
+        </section>
+
+        <section class="section">
+          <h3>{{ t("help.sleep.title") }}</h3>
+          <p>{{ t("help.sleep.hours") }}</p>
+          <p>{{ t("help.sleep.desc") }}</p>
+          <p>{{ t("help.sleep.setup") }}</p>
+          <p>{{ t("help.sleep.stock") }}</p>
+          <p>{{ t("help.sleep.nap") }}</p>
+          <p>{{ t("help.sleep.breakdown") }}</p>
+        </section>
+
+        <section class="section">
+          <h3>{{ t("help.incense.title") }}</h3>
+          <p>{{ t("help.incense.desc") }}</p>
+          <ul>
+            <li>{{ t("help.incense.gsd") }}</li>
+            <li>{{ t("help.incense.seed") }}</li>
           </ul>
         </section>
 
         <section class="section">
-          <h3>{{ t("help.sleepFormula.title") }}</h3>
-          <p class="section__desc">{{ t("help.sleepFormula.desc") }}</p>
+          <h3>{{ t("help.data.title") }}</h3>
+          <h4>{{ t("help.data.importTitle") }}</h4>
+          <p>{{ t("help.data.import") }}</p>
+          <h4>{{ t("help.data.planTitle") }}</h4>
+          <p>{{ t("help.data.plan") }}</p>
+          <h4>{{ t("help.data.backupTitle") }}</h4>
+          <p>{{ t("help.data.backup") }}</p>
+        </section>
+
+        <details class="section">
+          <summary>{{ t("help.sleepFormula.title") }}</summary>
           <ul class="formula__list">
             <li>
               <strong>{{ t("help.sleepFormula.scoreTitle") }}</strong>
@@ -101,16 +100,8 @@
               <span class="formula__note">{{ t("help.sleepFormula.gsdFormula") }}</span>
               <span class="formula__note">{{ t("help.sleepFormula.outerNote") }}</span>
             </li>
-            <li>
-              <strong>{{ t("help.sleepFormula.incenseTitle") }}</strong>
-              <code>{{ t("help.sleepFormula.incenseFormula") }}</code>
-              <span class="formula__note">{{ t("help.sleepFormula.incenseNote1") }}</span>
-              <span class="formula__note">{{ t("help.sleepFormula.incenseNote2") }}</span>
-              <span class="formula__note">{{ t("help.sleepFormula.incenseNote3") }}</span>
-              <span class="formula__note">{{ t("help.sleepFormula.incenseNote4") }}</span>
-            </li>
           </ul>
-        </section>
+        </details>
 
         <section class="section">
           <h3>{{ t("help.credits.title") }}</h3>

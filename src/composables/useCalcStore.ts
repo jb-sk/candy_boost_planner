@@ -5,7 +5,7 @@ import { isSleepTargetMode, sleepTargetChoiceOf, sleepTargetTraits, type RestFil
 import { formatNapIslandDuration, formatSleepTimeResult } from "../domain/pokesleep/sleep-growth-format";
 import { calcSleepLandingLevel } from "../domain/level-planner/sleepReachLevel";
 import type { ExportTableRow } from "../export/exportTable";
-import { lineSurplus } from "../utils/resultRowDisplay";
+import { candyRemainder } from "../utils/resultRowDisplay";
 import { flatMapOf } from "../utils/flatMapOf";
 import { copyText } from "../utils/copyText";
 import { sleepTargetNameParts, sleepTimeFormatTokens } from "../utils/sleepTimeText";
@@ -34,6 +34,7 @@ import { useSleepSchedulePlanning } from "./useSleepSchedulePlanning";
 import { type CandyInventoryV2, type TypeCandyInventory, type UniversalCandyInventory } from "../persistence/candy";
 import { clampExpRemaining, expToNextLevel, type Individual, type IndividualPatch } from "../domain/individual";
 import type { PokemonType } from "../domain/pokesleep/pokemon-names";
+import { normalizeSleepHoursValue } from "../domain/box/sleep-milestones";
 import { getCandyFamilyKey, isCandyFamilyKey, isValidPokedexId, normalizeSpeciesCandyByFamily } from "../domain/pokesleep/candy-family";
 import { CANDY_VALUES } from "../domain/level-planner/constants";
 import { pokemonResultsById } from "../domain/level-planner/resultIndex";
@@ -357,8 +358,8 @@ export interface CalcDraftOverride {
   speciesCandy?: SpeciesCandyOverride;
 }
 
-/** シンプルの下書きで行の個体（現在Lv・あとEXP）を変えるときの値。キーが無い項目は変えない。 */
-export type RowIndividualPatch = { level?: number; expRemaining?: number };
+/** シンプルの下書きで行の個体（現在Lv・あとEXP・累計睡眠時間）を変えるときの値。キーが無い項目は変えない。 */
+export type RowIndividualPatch = { level?: number; expRemaining?: number; sleepHours?: number };
 
 export type EvaluatedRows = {
   byId: Map<string, EvaluatedRow>;
@@ -536,17 +537,17 @@ export type CalcStore = {
    */
   withDraftOverride: <T>(override: CalcDraftOverride, fn: () => T) => T;
   /**
-   * 既定のアメブ目標Lvを `level` にしたとき、自動の行（アメブ個数を手で入れておらず、アメブ目標Lvも選んでいない行）を
-   * 上から順に「再計算」と同じ手順で配り直した行一覧。ほかの行と、変わらない行は同じ参照のまま。
+   * 既定のアメブ目標Lvを `level` にして、計算機の「アメブ再割当」（`resetAllBoostCandy`）と同じく全員のアメブを
+   * 上から配り直した行一覧（手で入れた個数・選んだアメブ目標Lvも捨てる）。変わらない行は同じ参照のまま。
    * `settings` はその間に使うほかの設定（入れ子の `withDraftOverride` の内側に重ねる）。
    */
   withDefaultBoostReachLevelRows: (rowList: readonly CalcRow[], level: number | null, settings?: CalcSettingsOverride) => readonly CalcRow[];
   /**
-   * 計算機の現在Lv・あとEXPの欄で入れたときと同じ行一覧を返す（個体を変えたときの同期 `rowsAfterIndividualChange` と同じ規則）。
-   * 現在Lvは 1〜目標Lv、あとEXPは 0〜次Lvまで（0 と次Lvまで全部は「未設定」）に収める。変わらなければ同じ配列を返す。
+   * 計算機の現在Lv・あとEXP・累計睡眠時間の欄で入れたときと同じ行一覧を返す（個体を変えたときの同期 `rowsAfterIndividualChange` と同じ規則）。
+   * 現在Lvは 1〜目標Lv、あとEXPは 0〜次Lvまで（0 と次Lvまで全部は「未設定」）、累計睡眠時間は 0 以上の整数に収める。変わらなければ同じ配列を返す。
    */
   withRowIndividual: (rowList: readonly CalcRow[], rowId: string, patch: RowIndividualPatch) => readonly CalcRow[];
-  /** 行の個体（現在Lv・あとEXP）を変えられるか。リンク切れの行は不可（計算機でも欄を無効にしている）。 */
+  /** 行の個体（現在Lv・あとEXP・累計睡眠時間）を変えられるか。リンク切れの行は不可（計算機でも欄を無効にしている）。 */
   canEditIndividual: (row: CalcRow) => boolean;
   /** 行の種族アメの進化系のキー。種族不明の行は undefined。 */
   speciesCandyFamilyOf: (row: CalcRow) => string | undefined;
@@ -3592,28 +3593,21 @@ export function useCalcStore(opts: {
     }
   }
 
-  /** 自動の行: アメブ個数を手で入れておらず、アメブ目標Lvも選んでいない、アメを配る行（個数指定でない） */
-  function isAutoBoostRow(row: CalcRow): boolean {
-    return row.boostOrExpAdjustment === undefined
-      && row.boostReachAuto !== false
-      && row.candyTarget === undefined
-      && sleepTargetTraits(row).candy !== "none";
-  }
-
   function withDefaultBoostReachLevelRows(
     rowList: readonly CalcRow[],
     level: number | null,
     settings: CalcSettingsOverride = {},
   ): readonly CalcRow[] {
     return withDraftOverride({ settings: { ...settings, defaultBoostReachLevel: normalizeDefaultBoostReachLevel(level) } }, () => {
-      let out: readonly CalcRow[] = rowList;
-      for (const row of rowList) {
-        if (!isAutoBoostRow(row)) continue;
-        const current = out.find((r) => r.id === row.id) ?? row;
-        const next = withBoostCandyReset(current, out);
-        if (JSON.stringify(next) !== JSON.stringify(current)) out = out.map((r) => (r.id === row.id ? next : r));
-      }
-      return out;
+      // 計算機の「アメブ再割当」と同じ（全員を上から配り直す）。中身が変わらない行は元の参照を残す
+      let changed = false;
+      const out = allocateBoostCandyFromQuota(rowList).map((next, i) => {
+        const current = rowList[i]!;
+        if (JSON.stringify(next) === JSON.stringify(current)) return current;
+        changed = true;
+        return next;
+      });
+      return changed ? out : rowList;
     });
   }
 
@@ -3633,8 +3627,10 @@ export function useCalcStore(opts: {
     const expRemaining = patch.expRemaining !== undefined
       ? resolvedExpRemaining(patch.expRemaining, level, prev.expType)
       : level !== prev.level ? expToNextLevel(level, prev.expType) : prev.expRemaining;
-    if (level === prev.level && expRemaining === prev.expRemaining) return rowList;
-    return rowsAfterIndividualChange(rowList, rowId, prev, { ...prev, level, expRemaining });
+    // 累計睡眠時間は計算機の欄（`setRowSleepHours`）と同じく 0 以上の整数
+    const sleepHours = patch.sleepHours === undefined ? prev.sleepHours : normalizeSleepHoursValue(patch.sleepHours);
+    if (level === prev.level && expRemaining === prev.expRemaining && sleepHours === prev.sleepHours) return rowList;
+    return rowsAfterIndividualChange(rowList, rowId, prev, { ...prev, level, expRemaining, sleepHours });
   }
 
   function canEditIndividual(row: CalcRow): boolean {
@@ -3676,6 +3672,7 @@ export function useCalcStore(opts: {
         patch.level = row.srcLevel;
         patch.expRemaining = row.expRemaining >= toNext ? undefined : row.expRemaining;
       }
+      if ((row.sleepHours ?? 0) !== (before.sleepHours ?? 0)) patch.sleepHours = row.sleepHours ?? 0;
       const nickname = nicknames[row.id];
       if (nickname !== undefined && nickname !== individuals.nicknameOf(row.boxId!)) patch.label = nickname;
       return Object.keys(patch).length ? [{ boxId: row.boxId!, patch }] : [];
@@ -3861,7 +3858,7 @@ export function useCalcStore(opts: {
         universalL: supply.universal.l,
         growthIncense: rowGrowthIncenseCountFor(r.id),
         napTickets: nap?.ticketCount ?? 0,
-        surplus: lineSurplus(line),
+        ...candyRemainder(p),
         candyShortage: limiting === "candy" ? shownAmount(p.shortage.candyToTarget) : 0,
         shardsShortage: limiting === "shards" ? shownAmount(p.shortage.dreamShardShortage) : 0,
         boostShortage: shownAmount(p.shortage.boostCandyUnavailable),
@@ -4690,10 +4687,10 @@ export function useCalcStore(opts: {
     next: Individual,
   ): CalcRow[] {
     const fields = rowFieldsOfIndividual(next);
-    // 表示名は計画に影響しない。名前だけの変更は正規化を通さず、基準値の title だけ更新する
-    const prevFields = rowFieldsOfIndividual(prev);
-    if (fields.title !== prevFields.title && JSON.stringify({ ...fields, title: "" }) === JSON.stringify({ ...prevFields, title: "" })) {
-      return source.map((x) => (x.id === rowId ? { ...x, title: fields.title } : x));
+    // 表示名・タイプの訂正では必要EXPは変わらない。正規化で明示アメブ個数から目標を押し上げない。
+    if (prev.pokedexId === next.pokedexId && prev.level === next.level && prev.expRemaining === next.expRemaining
+      && prev.expType === next.expType && prev.nature === next.nature && prev.sleepHours === next.sleepHours) {
+      return source.map((x) => (x.id === rowId ? { ...x, title: fields.title, pokemonType: fields.pokemonType } : x));
     }
     let current = [...source];
     const rowOf = () => current.find((x) => x.id === rowId);

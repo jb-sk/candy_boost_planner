@@ -1,6 +1,12 @@
 <template>
-  <!-- シンプルの上に重ねる小窓。外（暗くした部分）を押しても閉じる -->
-  <div class="fineTuneReport" data-testid="fine-tune-raise-report-overlay" @click.self="emit('close')">
+  <!-- シンプルの上に重ねる小窓。背景で押して離すとキャンセルする -->
+  <div
+    class="fineTuneReport"
+    data-testid="fine-tune-raise-report-overlay"
+    @mousedown.capture="overlay.onMouseDown"
+    @mouseup.capture="overlay.onMouseUp"
+    @click.self="overlay.onClick"
+  >
     <div
       ref="rootRef"
       class="fineTuneReport__card"
@@ -10,7 +16,7 @@
       tabindex="-1"
       data-testid="fine-tune-raise-report"
     >
-      <!-- アメ節約・かけら節約で結果が違うときだけタブを出す。選ぶと下書きもその結果に替わる（元に戻すは1件のまま）。
+      <!-- 全員達成時と、アメ節約・かけら節約で結果が違うときにタブを出す。選ぶと下書きもその結果に替わる（元に戻すは1件のまま）。
            かけら節約を裏で求めている間は、押せない「計算中」のタブを出しておき、同じ結果なら消す -->
       <div
         v-if="tabbed"
@@ -58,8 +64,9 @@
           <svg class="fineTuneReport__icon" aria-hidden="true" viewBox="0 0 16 16" width="16" height="16"><path :d="SPARKLE_PATH" fill="currentColor"/></svg>
           <span data-testid="fine-tune-raise-report-title">{{ title }}</span>
         </p>
+        <p v-if="report.timedOut && report.rows.length" role="status">{{ t("calc.fineTune.raiseReport.timedOut") }}</p>
         <!-- 列の見出しは1回だけ。どの行も同じ列に値を置き、縦に見比べられるようにする。スマホ幅は名前を1段目、値を2段目に置く -->
-        <div class="fineTuneReport__table" role="table" :aria-labelledby="titleId">
+        <div v-if="rows.length > 0" class="fineTuneReport__table" role="table" :aria-labelledby="titleId">
           <div class="fineTuneReport__head" role="row">
             <span class="fineTuneReport__h fineTuneReport__h--name" role="columnheader">{{ t("calc.fineTune.col.pokemon") }}</span>
             <span v-for="col in columns" :key="col.key" class="fineTuneReport__h" role="columnheader">{{ col.label }}</span>
@@ -102,20 +109,19 @@
                 <template v-if="row.level.dir === 'same'"><span class="fineTuneReport__before">{{ row.expLeft.before }}</span><span class="fineTuneReport__arrow"> → </span></template><span class="fineTuneReport__after" :class="{ 'fineTuneReport__after--down': row.reach === 'worse', 'fineTuneReport__after--same': row.reach === 'same' }">{{ row.expLeft.after }}</span>
               </template>
               <span v-else-if="row.expLeft.after !== null" class="fineTuneReport__same">{{ row.expLeft.after }}</span>
-              <template v-else><span class="fineTuneReport__none" aria-hidden="true">—</span><span class="fineTuneReport__srOnly">{{ t("calc.fineTune.raiseReport.unchanged") }}</span></template>
+              <span v-else class="fineTuneReport__srOnly">{{ t("calc.fineTune.raiseReport.unchanged") }}</span>
             </span>
             <span
               v-for="cell in row.deltas"
               :key="cell.key"
-              class="fineTuneReport__cell"
+              class="fineTuneReport__cell fineTuneReport__delta"
               role="cell"
               data-testid="fine-tune-raise-report-item"
               :data-item="cell.key"
               :data-changed="String(cell.text !== null)"
             >
-              <template v-if="cell.text !== null">{{ cell.text }}</template>
-              <!-- 変わらなかった値は消さずに薄い「—」で残す（列の位置をそろえる）。読み上げは「変わらず」 -->
-              <template v-else><span class="fineTuneReport__none" aria-hidden="true">—</span><span class="fineTuneReport__srOnly">{{ t("calc.fineTune.raiseReport.unchanged") }}</span></template>
+              <template v-if="cell.text !== null"><span class="fineTuneReport__sign">{{ cell.text[0] }}</span>{{ cell.text.slice(1) }}</template>
+              <span v-else class="fineTuneReport__srOnly">{{ t("calc.fineTune.raiseReport.unchanged") }}</span>
             </span>
           </div>
         </div>
@@ -124,12 +130,13 @@
           <p v-for="item in remaining" :key="item.key" class="fineTuneReport__rem" data-testid="fine-tune-raise-report-remaining-item" :data-item="item.key">
             <span class="fineTuneReport__remK">{{ item.label }}</span>
             <span class="fineTuneReport__remV">
-              <span class="fineTuneReport__before fineTuneReport__remB">{{ item.before }}</span><span class="fineTuneReport__arrow"> → </span><span class="fineTuneReport__remAfter">{{ item.after }}</span><span class="fineTuneReport__remD">{{ item.delta }}</span>
+              <span class="fineTuneReport__before fineTuneReport__remB">{{ item.before }}</span><span class="fineTuneReport__arrow"> → </span><span class="fineTuneReport__remAfter">{{ item.after }}</span><span class="fineTuneReport__remD"><template v-if="item.delta"><span class="fineTuneReport__sign">{{ item.delta[0] }}</span>{{ item.delta.slice(1) }}</template></span>
             </span>
           </p>
+          <p v-if="report.carryover" class="fineTuneReport__carryoverNote">{{ t("calc.candy.carryoverNote") }}</p>
         </div>
       </div>
-      <!-- キャンセルは押す前の下書きへ戻して閉じる。OK・外を押す・Escape は伸ばした結果のまま閉じる -->
+      <!-- OK のときだけ選択中の結果を下書きに残す -->
       <div class="fineTuneReport__actions">
         <button
           class="btn fineTuneReport__cancel"
@@ -155,10 +162,10 @@ import { useI18n } from "vue-i18n";
 import { raiseHeadline, type BeforeAfter, type RaiseOption } from "../domain/fine-tune/raise";
 import type { UniversalCandyStock } from "../domain/level-planner/types";
 import { useFocusTrap } from "../composables/useFocusTrap";
-import { deltaText, SPARKLE_PATH } from "../utils/fineTuneView";
+import { createOverlayClickGuard, deltaText, SPARKLE_PATH } from "../utils/fineTuneView";
 
 /**
- * 「全体のLvを伸ばす」で伸びたときの小窓。見出しは「〇〇の到達Lvが上がりました」（ほかにも上がった行があれば「〇〇など」）、
+ * 「最適化」で伸びたときの小窓。見出しは「〇〇の到達Lvが上がりました」（ほかにも上がった行があれば「〇〇など」）、
  * Lvの上がった行が無ければ「〇〇の経験値が増えました」（`raiseHeadline`）。
  * 変わった行ごとに、到達Lv・あとEXP（それぞれの列に前 → 後）と、伸ばす前からのアメブ・アメ合計・かけらの増減を
  * 表の形（列の見出しは1回、どの行も同じ列）で出し、最後にアメブ残り・かけら残り・万能アメ残りの前 → 後と増減を出す。
@@ -167,7 +174,7 @@ import { deltaText, SPARKLE_PATH } from "../utils/fineTuneView";
  * 色を付けるのは到達点（到達Lv・あとEXP）が変わったところだけで、到達点が良くなった行には下地を敷く。
  * アメ節約・かけら節約で結果が違うときは、上にタブを出す（`options` が2つ）。選ぶと親が下書きをその結果に替える。
  * かけら節約は親が裏で求める。その間（`pending`）は押せない「計算中」のタブを出す。
- * OK・外を押す・Escape（親）で、伸ばした結果のまま閉じる。キャンセルは押す前の下書きへ戻して閉じる（親）。
+ * OK は結果を残す。キャンセル・枠外クリック・Escape は最適化前の下書きへ戻す（親）。
  */
 const props = defineProps<{
   /** 伸ばした結果の通り（結果が同じなら1つ） */
@@ -186,6 +193,7 @@ const emit = defineEmits<{
 }>();
 
 const { t } = useI18n();
+const overlay = createOverlayClickGuard(() => emit("cancel"));
 const id = useId();
 const titleId = `${id}-title`;
 const tabId = `${id}-tab`;
@@ -214,6 +222,11 @@ function onTabKeydown(event: KeyboardEvent): void {
 }
 
 const title = computed(() => {
+  if (report.value.timedOut && report.value.rows.length === 0) return t("calc.fineTune.raiseReport.timeLimitReached");
+  if (report.value.outsideGate) return t("calc.fineTune.raiseReport.outsideGate");
+  if (report.value.rows.length === 0) return t("calc.fineTune.raiseReport.noSavings");
+  if (report.value.unchangedResource === "candy") return t("calc.fineTune.raiseReport.sameCandy");
+  if (report.value.unchangedResource === "shards") return t("calc.fineTune.raiseReport.sameShards");
   const headline = raiseHeadline(report.value);
   if (headline.kind === "levelUp") {
     return t(headline.others ? "calc.fineTune.raiseReport.levelUpMany" : "calc.fineTune.raiseReport.levelUp", { name: headline.title });
@@ -233,7 +246,7 @@ const columns = computed(() => [
   { key: "shards", label: t("calc.fineTune.raiseReport.shards") },
 ]);
 
-/** あとEXP の前 → 後。無い（Lv70）ときは「—」（前後とも無ければ after も null で、欄は「—」） */
+/** あとEXP の前 → 後。片方だけ無い（Lv70）ときは「—」、前後とも無ければ空欄。 */
 function expLeftView(v: BeforeAfter<number | null>): { before: string; after: string | null; changed: boolean } {
   const text = (n: number | null) => (n === null ? "—" : props.fmt(n));
   return { before: text(v.before), after: v.after === null && v.before === null ? null : text(v.after), changed: v.before !== v.after };
@@ -269,7 +282,10 @@ const remaining = computed(() => {
   const items: { key: string; label: string; before: string; after: string; delta: string }[] = [];
   const push = (key: string, label: string, value: BeforeAfter<number>) => {
     const delta = deltaText(value.before, value.after, props.fmt);
-    if (delta !== null) items.push({ key, label, before: props.fmt(value.before), after: props.fmt(value.after), delta });
+    // 余り最小では同値でも両タブを比較できるようにする。
+    if (delta !== null || key === "surplus" || key === "carryover" || ((report.value.surplus || report.value.rows.length === 0) && (key === "candyUsed" || key === "shardsRemaining"))) {
+      items.push({ key, label, before: props.fmt(value.before), after: props.fmt(value.after), delta: delta ?? "" });
+    }
   };
   push("boostRemaining", t("calc.fineTune.summary.boostRemaining"), report.value.boostRemaining);
   push("shardsRemaining", t("calc.fineTune.summary.shardsRemaining"), report.value.shardsRemaining);
@@ -284,13 +300,15 @@ const remaining = computed(() => {
     });
   }
   push("candyUsed", t("calc.fineTune.raiseReport.candyUsed"), report.value.candyUsed);
+  if (report.value.surplus) push("surplus", t("calc.fineTune.raiseReport.surplus"), report.value.surplus);
+  if (report.value.carryover) push("carryover", t("calc.candy.carryover"), report.value.carryover);
   return items;
 });
 
 /**
  * 残りの段の欄の幅（文字数。CSS で `ch` に直す）。どの行も、前の値・後の値・増減の札をいちばん長い行の幅にそろえる。
  * 幅は CSS で最小幅でなく決まった幅にし、1文字ぶん余らせる。字体によっては数字が等幅（`tabular-nums`）にならず、
- * 符号（+ と −）の幅も `ch` とそろわないので、中身で欄が広がると行ごとに端がずれるため
+ * 中身で欄が広がると行ごとに端がずれるため
  */
 const remainingWidths = computed(() => {
   const longest = (pick: (item: (typeof remaining.value)[number]) => string) => Math.max(0, ...remaining.value.map((item) => pick(item).length));

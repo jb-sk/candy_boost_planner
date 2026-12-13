@@ -81,7 +81,7 @@
   flex-shrink: 0;
 }
 
-/* 「全体のLvを伸ばす」を求めている間は、表と調整バーを押せなくする */
+/* 「最適化」を求めている間は、表と調整バーを押せなくする */
 .fineTuneModal--busy .fineTuneModal__list,
 .fineTuneModal--busy .fineTuneEditor {
   pointer-events: none;
@@ -437,7 +437,7 @@ button.fineTuneRow__cell {
   flex: 1 1 auto;
 }
 
-/* LvUp! でアメブを固定した行の印（アメブの欄の左上の小さな錠）。数字の幅を取らないよう、欄の隅に重ねる */
+/* 最適化 でアメブを固定した行の印（アメブの欄の左上の小さな錠）。数字の幅を取らないよう、欄の隅に重ねる */
 .fineTuneRow__lock {
   position: absolute;
   top: 3px;
@@ -755,7 +755,7 @@ button.fineTuneRow__cell {
   margin-left: auto;
 }
 
-/* LvUp!でアメブ固定（2段目の左）。設定欄の最小限のアメブと同じ、名前とスイッチを入れた枠。名前の幅だけ取る */
+/* 最適化でアメブ固定（2段目の左）。設定欄の最小限のアメブと同じ、名前とスイッチを入れた枠。名前の幅だけ取る */
 .fineTuneEditor__line--detail > .fineTuneEditor__lock {
   flex: 0 1 auto;
 }
@@ -1102,6 +1102,42 @@ button.fineTuneRow__cell {
 
 .fineTuneEditor__toggleIcon {
   font-size: 14px;
+}
+
+/*
+ * 睡眠の2段目: チップ（チケット・アメ在庫）は中身の幅、累計睡眠時間の欄は右に寄せて残りの幅に収める。
+ * 欄は行の詳細の欄と同じ形（名前を上・数字を下。PC幅は横に並べる）
+ */
+.fineTuneEditor__line > .fineTuneEditor__checks {
+  flex: 0 0 auto;
+  margin-right: 8px;
+}
+
+.fineTuneEditor__line > .fineTuneEditor__sleepHours {
+  flex: 1 1 auto;
+  max-width: 140px;
+  margin-left: auto;
+}
+
+/* 狭い幅では、チップを詰めて累計睡眠時間の欄の幅を空ける */
+@media (max-width: 399px) {
+  .fineTuneEditor__checks {
+    gap: 6px;
+  }
+
+  .fineTuneEditor__checks > .fineTuneEditor__toggle {
+    gap: 3px;
+    padding: 0 4px;
+  }
+
+  .fineTuneEditor__checks > .fineTuneEditor__toggle,
+  .fineTuneEditor__sleepHours .fineTuneEditor__propLabel {
+    font-family: Arial, "Liberation Sans", sans-serif;
+  }
+
+  .fineTuneEditor__line > .fineTuneEditor__sleepHours {
+    padding: 2px 5px;
+  }
 }
 
 /* アメブの1段目（アメブ目標Lv・目標Lvに届く最小限のアメブ個数・再割当） */
@@ -1598,7 +1634,7 @@ button.fineTuneRow__cell {
   line-height: 1.4;
 }
 
-/* 機械がまとめて調整した印（全体のLvを伸ばすのボタンと同じキラキラ）。1行目の文字の高さにそろえる */
+/* 機械がまとめて調整した印（最適化のボタンと同じキラキラ）。1行目の文字の高さにそろえる */
 .fineTuneReport__icon {
   display: block;
   flex-shrink: 0;
@@ -1618,7 +1654,7 @@ button.fineTuneRow__cell {
 /* 列: 到達Lv | あとEXP | アメブ | アメ合計 | かけら。モバイル幅（680px 未満）は名前を1段目（5列をまたぐ）、値を2段目に置く。
    全行が同じ指定なので列は行どうしでずれない（中身の幅で決まる auto は使わない）。
    比は、いちばん長い値（到達Lv「61 → 64」、あとEXP「7,161 → 1,234」（1Lvぶんの EXP は最大 7,161）、
-   アメブ「−3,500」、アメ合計は見出し「アメ合計」、かけら「−3,456,789」）を iOS の字体（SF Pro の太字）で測った幅に合わせる */
+   アメブ「-3,500」、アメ合計は見出し「アメ合計」、かけら「-3,456,789」）を iOS の字体（SF Pro の太字）で測った幅に合わせる */
 .fineTuneReport__head,
 .fineTuneReport__row {
   display: grid;
@@ -1706,14 +1742,22 @@ button.fineTuneRow__cell {
 
 /* 前後とも目標に届いた行など、到達点が良くも悪くもならないのにあとEXPだけ違う行（目標を越えた端数）は、後の値も薄く */
 .fineTuneReport__after--same,
-.fineTuneReport__same,
-.fineTuneReport__none {
+.fineTuneReport__same {
   color: var(--muted);
   font-weight: 600;
 }
 
-.fineTuneReport__none {
-  opacity: 0.6;
+/* 日本語のシステムフォントでは tabular-nums が効かない場合もあるため、増減には数字が等幅の書体を使う。 */
+.fineTuneReport__delta,
+.fineTuneReport__remD {
+  font-family: Arial, "Liberation Sans", sans-serif;
+}
+
+/* 桁数が同じ増減は、半角の + と - の中心も縦にそろえる。 */
+.fineTuneReport__sign {
+  display: inline-block;
+  width: 0.62em;
+  text-align: center;
 }
 
 .fineTuneReport__srOnly {
@@ -1746,6 +1790,13 @@ button.fineTuneRow__cell {
   border-top: 1px solid var(--ft-line);
 }
 
+.fineTuneReport__carryoverNote {
+  margin: 0 3px;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.4;
+}
+
 .fineTuneReport__remK {
   margin-right: 12px;
   color: var(--muted);
@@ -1760,7 +1811,7 @@ button.fineTuneRow__cell {
 
 /*
  * 前の値・後の値・増減の札は、行をまたいで同じ幅（いちばん長い行の文字数 + 1。`ch` は各欄の字の大きさ・太さで測る）に右寄せする。
- * 最小幅でなく決まった幅にするのは、数字が等幅にならない字体や符号（+ と −）の幅の違いで、中身が `ch` の幅を超えた行だけ
+ * 最小幅でなく決まった幅にするのは、数字が等幅にならない字体などで、中身が `ch` の幅を超えた行だけ
  * 欄が広がり、端がずれるため。1文字ぶんはその違いを吸収する余り
  */
 .fineTuneReport__remB,
@@ -1791,6 +1842,11 @@ button.fineTuneRow__cell {
   font-size: 0.9em;
   font-weight: 700;
   color: var(--accent-strong);
+}
+
+/* 増減がない行も幅を残し、前後の数字をほかの行とそろえる。 */
+.fineTuneReport__remD:empty {
+  visibility: hidden;
 }
 
 .fineTuneReport__actions {
@@ -1853,14 +1909,38 @@ button.fineTuneRow__cell {
   }
 
   .fineTuneReport__card {
-    max-width: 560px;
+    max-width: 680px;
     padding: 20px 24px;
     border: 1px solid var(--ft-line-strong);
     border-radius: var(--radius-lg);
   }
 
-  .fineTuneReport__title {
+  .fineTuneReport__tabs {
+    height: 44px;
+    margin-bottom: 14px;
+  }
+
+  .fineTuneReport__tab,
+  .fineTuneReport__row,
+  .fineTuneReport__rem,
+  .fineTuneReport__actions .btn {
     font-size: 16px;
+  }
+
+  .fineTuneReport__tab--pending,
+  .fineTuneReport__carryoverNote {
+    font-size: 14px;
+  }
+
+  .fineTuneReport__title {
+    gap: 8px;
+    margin-bottom: 10px;
+    font-size: 18px;
+  }
+
+  .fineTuneReport__icon {
+    width: 20px;
+    height: 20px;
   }
 
   .fineTuneReport__head,
@@ -1870,7 +1950,7 @@ button.fineTuneRow__cell {
 
   .fineTuneReport__h {
     padding: 0 4px;
-    font-size: 12px;
+    font-size: 14px;
   }
 
   .fineTuneReport__h--name {
@@ -1883,7 +1963,6 @@ button.fineTuneRow__cell {
 
   .fineTuneReport__row {
     padding: 8px 0;
-    font-size: 14px;
   }
 
   .fineTuneReport__name,
@@ -1894,11 +1973,32 @@ button.fineTuneRow__cell {
 
   .fineTuneReport__name {
     grid-column: auto;
-    font-size: 15px;
+    font-size: 17px;
   }
 
-  .fineTuneReport__rem {
-    font-size: 14px;
+  .fineTuneReport__actions .btn {
+    min-height: 44px;
+    min-width: 104px;
+  }
+}
+
+/* 横長の画面では集計も一緒にスクロールさせ、表が見えなくなるのを防ぐ。 */
+@media (min-width: 680px) and (max-height: 540px) {
+  .fineTuneReport__panel {
+    overflow-y: auto;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  .fineTuneReport__table {
+    flex: none;
+    overflow: visible;
+  }
+}
+
+/* PCでは親のシンプル画面が数行ぶんの高さでも、結果の表示には画面全体を使う。 */
+@media (min-width: 1400px) {
+  .fineTuneReport {
+    position: fixed;
   }
 }
 
@@ -1948,15 +2048,7 @@ button.fineTuneRow__cell {
   }
 }
 
-/* 伸ばせないと分かっているとき。押せない見た目にする（押すと理由のトーストだけ出す） */
-.fineTuneModal__footer .fineTuneModal__raise--off.btn,
-.fineTuneModal__footer .fineTuneModal__raise--off.btn:hover {
-  background: rgba(var(--accent-rgb), 0.1);
-  opacity: 0.45;
-  cursor: default;
-}
-
-/* スマホ幅（375px〜）でも 元に戻す・やり直す・全体のLvを伸ばす・キャンセル・適用 が1段に入るよう、文字と左右を詰める
+/* スマホ幅（375px〜）でも 元に戻す・やり直す・最適化・キャンセル・適用 が1段に入るよう、文字と左右を詰める
    （それより狭いときは2段に折り返す） */
 .fineTuneModal__raise.btn,
 .fineTuneModal__cancel.btn,
@@ -1967,7 +2059,7 @@ button.fineTuneRow__cell {
   font-size: 12px;
 }
 
-/* 適用（OK）は主ボタンなので角の形をテーマに任せる（グリーンの葉の形など。LvUp! の小窓の OK と同じ） */
+/* 適用（OK）は主ボタンなので角の形をテーマに任せる（グリーンの葉の形など。最適化 の小窓の OK と同じ） */
 .fineTuneModal__raise.btn,
 .fineTuneModal__cancel.btn {
   border-radius: var(--radius-md);
@@ -1996,7 +2088,7 @@ button.fineTuneRow__cell {
   min-width: 64px;
 }
 
-/* 何も変えていない（・全体のLvを伸ばしている）間は押せない。押せないと分かるよう薄くする */
+/* 何も変えていない（・最適化している）間は押せない。押せないと分かるよう薄くする */
 .fineTuneModal__footer .fineTuneModal__apply.btn:disabled,
 .fineTuneModal__footer .fineTuneModal__apply.btn:disabled:hover {
   opacity: 0.45;
@@ -2006,7 +2098,7 @@ button.fineTuneRow__cell {
 
 /* ===== 狭い画面（初代 iPhone SE などの 320px、Android の 360px） =====
    375px 未満: 名前の列が狭いので、名前は省略せず2行まで折り返す。
-   360px 未満: 数字の列と文字を詰めて名前の列を空け、フッターの5つ（元に戻す・やり直す・全体のLvを伸ばす・キャンセル・OK）を1段に収める */
+   360px 未満: 数字の列と文字を詰めて名前の列を空け、フッターの5つ（元に戻す・やり直す・最適化・キャンセル・OK）を1段に収める */
 @media (max-width: 374px) {
   .fineTuneRow__name {
     font-size: 12px;
@@ -2373,6 +2465,10 @@ button.fineTuneRow__cell {
 
   .fineTuneEditor__checks {
     gap: 10px;
+  }
+
+  .fineTuneEditor__line > .fineTuneEditor__sleepHours {
+    max-width: 260px;
   }
 
   .fineTuneEditor__toggle {

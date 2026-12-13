@@ -322,26 +322,11 @@ describe("event chip list", () => {
     );
     expect(en.calc.sleep.blueSeedIncenseHint).toContain("Auto follows the weekly count and GSD settings");
     expect(en.calc.sleep.blueSeedIncenseHint).toContain("not used after the specified number of days");
-    expect(ja.help.sleepFormula.incenseNote1).toBe(
-      "① 週の個数を基準に、倍率が高いGSDやあおいタネの設定を優先します",
-    );
-    // ヘルプは**項目を並べ直さない**（個々の説明は設定画面の「?」が持つ）。
-    expect(ja.help.basic.sleepDesc).toBe(
-      "ポケモンの睡眠EXPにかかわる設定です。",
-    );
-    expect(ja.help.basic.resultDesc).toContain(
-      "計算結果の「内訳」を展開すると睡眠EXPの詳細が表示されます。",
-    );
-    expect(en.help.basic.sleepDesc).not.toContain("Expand \"Breakdown\" in the results");
-    expect(en.help.basic.resultDesc).toContain("Expand \"Breakdown\" in the results");
-    // 展開リンクの名前と、それを引用する**すべての**ヘルプ文を一致させる。
-    // 片方だけ改名すると、ヘルプが存在しない名前を案内する。
-    for (const desc of [ja.help.basic.resultDesc, ja.help.sleepFormula.desc]) {
-      expect(desc).toContain(`「${ja.calc.row.sleepBonusesLabel}」`);
-    }
-    for (const desc of [en.help.basic.resultDesc, en.help.sleepFormula.desc]) {
-      expect(desc).toContain(`"${en.calc.row.sleepBonusesLabel}"`);
-    }
+    expect(ja.help.incense.seed).toContain("GSDや週の設定にかかわらず");
+    expect(en.help.incense.seed).toContain("takes precedence over GSD and weekly settings");
+    // 睡眠の説明から実際のリンク名で内訳を探せること。
+    expect(ja.help.sleep.breakdown).toContain(`「${ja.calc.row.sleepBonusesLabel}」`);
+    expect(en.help.sleep.breakdown).toContain(`“${en.calc.row.sleepBonusesLabel}”`);
   });
 
   it("prefixes the year only when the plan spans two calendar years", () => {

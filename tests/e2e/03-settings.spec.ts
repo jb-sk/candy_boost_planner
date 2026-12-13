@@ -268,6 +268,9 @@ test.describe('03-settings デスクトップ', () => {
 
     expect(optionTexts).toEqual(['余り最小', 'バランス', 'EXP最大']);
     expect(optionValues).toEqual(['surplusFirst', 'surplusGateFirst', 'legacyImproved']);
+    await expect(settings.itemCompareModeSelect).toHaveAttribute('title', /余りと持ち越しの合計が1匹あたり2個以内/);
+    await settings.setItemCompareMode('surplusGateFirst');
+    await expect(settings.itemCompareModeSelect).toHaveAttribute('title', /余りと持ち越しの合計を1匹あたり2個以内/);
 
     await settings.setItemCompareMode('legacyImproved');
     await settings.closeByButton();

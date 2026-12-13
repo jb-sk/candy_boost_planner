@@ -1,5 +1,11 @@
 <template>
-  <div class="modal-overlay fineTune-overlay" data-testid="fine-tune-overlay" @click.self="requestClose">
+  <div
+    class="modal-overlay fineTune-overlay"
+    data-testid="fine-tune-overlay"
+    @mousedown.capture="overlay.onMouseDown"
+    @mouseup.capture="overlay.onMouseUp"
+    @click.self="overlay.onClick"
+  >
     <div
       ref="modalRef"
       class="modal fineTuneModal"
@@ -125,17 +131,14 @@
           <HistoryButtons :history="fineTune.history" undo-test-id="fine-tune-undo-button" redo-test-id="fine-tune-redo-button" />
         </div>
         <!-- アメブなしのスロットでは動かすアメブが無いので出さない。
-             伸ばせないと分かっているときは押せない見た目にし、押すと理由だけを出す（求め直さない）。
-             求めている間は「LvUp中止」になり、押すと取り消す（下書きは押す前のまま） -->
+             求めている間は「最適化中止」になり、押すと取り消す（下書きは押す前のまま） -->
         <button
           v-if="fineTune.ready.value && fineTune.hasBoost.value"
           ref="raiseButtonRef"
           class="btn btn--soft fineTuneModal__raise"
-          :class="{ 'fineTuneModal__raise--off': raiseBlocked !== null && !fineTune.raising.value }"
           type="button"
           data-testid="fine-tune-raise"
           :data-raising="fineTune.raising.value ? 'true' : undefined"
-          :aria-disabled="raiseBlocked !== null && !fineTune.raising.value ? 'true' : undefined"
           @click="raise"
         >
           <!-- 機械がまとめて調整する印（キラキラ）。求めている間は明滅する -->
@@ -164,7 +167,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, nextTick, onMounted, onUnmounted, ref } from "vue";
+import { computed, nextTick, onMounted, onUnmounted, ref, shallowRef } from "vue";
 import { useI18n } from "vue-i18n";
 import type { ShortageType } from "../domain/level-planner/types";
 import type { RaiseOption } from "../domain/fine-tune/raise";
@@ -176,7 +179,7 @@ import { useHistoryShortcuts } from "../composables/useHistoryShortcuts";
 import { useRowReorderDrag } from "../composables/useRowReorderDrag";
 import { showToast } from "../composables/useToast";
 import type { CalcStore } from "../composables/useCalcStore";
-import { deltaText, FINE_TUNE_REASON_TOAST, SPARKLE_PATH, type FineTuneField } from "../utils/fineTuneView";
+import { createOverlayClickGuard, deltaText, FINE_TUNE_REASON_TOAST, SPARKLE_PATH, type FineTuneField } from "../utils/fineTuneView";
 import FineTuneEditor from "./FineTuneEditor.vue";
 import FineTuneRaiseReport from "./FineTuneRaiseReport.vue";
 import FineTuneRow from "./FineTuneRow.vue";
@@ -188,7 +191,7 @@ import RowReorderNav from "./RowReorderNav.vue";
 /**
  * シンプル。計算機の全員を数字だけの表で見渡し、押した欄（睡眠・アメブ・アメ）を下の調整バーで動かす
  * （目標Lvは欄を押すとその場で Lvピッカーを開く）。
- * 「全体のLvを伸ばす」は全員のアメブ（とそれで決まる使うアメ）をまとめて動かす。
+ * 「最適化」は全員のアメブ（とそれで決まる使うアメ）をまとめて動かす。
  * 状態・プレビュー・適用・日付の停止と再開は `useFineTune`。コンポーネントが外れる（unmount）と、
  * どの閉じ方でもその寿命に結びついた日付の再開と実行役の破棄が走る。
  */
@@ -324,6 +327,8 @@ useHistoryShortcuts({
 /** 確認で「破棄して〇〇」を押したときにすること */
 const discardAction = ref<"close" | "settings">("close");
 
+const overlay = createOverlayClickGuard(requestClose);
+
 function requestClose(): void {
   if (rowDrag.draggingId.value !== null) {
     rowDrag.cancel();
@@ -353,9 +358,9 @@ function requestOpenSettings(trigger: HTMLElement | null): void {
 
 function onKeydown(event: KeyboardEvent): void {
   if (event.key !== "Escape") return;
-  // 全体のLvを伸ばしたときの小窓が出ていれば、それだけを閉じる
+  // 結果の小窓だけを閉じ、最適化前の下書きに戻す
   if (raiseReport.value !== null) {
-    closeRaiseReport();
+    cancelRaiseReport();
     return;
   }
   // Lvピッカー（表の目標Lv・調整バーの Lv の欄）が開いていれば、まずそれだけを閉じる
@@ -370,14 +375,15 @@ function onKeydown(event: KeyboardEvent): void {
 onMounted(() => window.addEventListener("keydown", onKeydown));
 onUnmounted(() => window.removeEventListener("keydown", onKeydown));
 
-// ===== 全体のLvを伸ばす。伸びたときは変わった行ごとの増減を小窓で、伸びなかったときは理由をトーストで知らせる =====
+// ===== 最適化。伸びたときは変わった行ごとの増減を小窓で、伸びなかったときは理由をトーストで知らせる =====
 
 const raiseButtonRef = ref<HTMLButtonElement | null>(null);
 /**
  * 伸びたときの結果の通り（アメ節約・かけら節約。結果が同じなら1つ）と、下書きに入っている通り（`selected`）と、その下書きの版。
  * `pending` は残りの節約するもの（かけら節約）を裏で求めている間。小窓を出している間だけ null でない
  */
-const raiseReport = ref<{ options: readonly RaiseOption[]; selected: number; version: number; pending: boolean } | null>(null);
+// 変更なしの案は下書きと行の参照を共有する。タブ切替でもその参照を保つ。
+const raiseReport = shallowRef<{ options: readonly RaiseOption[]; selected: number; version: number; pending: boolean } | null>(null);
 
 /** タブで別の通りを選んだ。下書きもその結果に替える（元に戻すは1件のまま） */
 function selectRaiseOption(index: number): void {
@@ -388,7 +394,7 @@ function selectRaiseOption(index: number): void {
   if (version !== null) raiseReport.value = { ...view, selected: index, version };
 }
 
-/** 小窓を閉じ、フォーカスを「全体のLvを伸ばす」へ戻す（求めている間はボタンが無効で、フォーカスが外れているため） */
+/** 小窓を閉じ、フォーカスを「最適化」へ戻す（求めている間はボタンが無効で、フォーカスが外れているため） */
 function closeRaiseReport(): void {
   raiseReport.value = null;
   // 裏で求めているかけら節約は、もう出す先が無い
@@ -414,9 +420,10 @@ const UNCHANGED_TOAST: Readonly<Record<ShortageType, string>> = {
 /** 伸びなかったときのトーストの文言。先頭の届かない行を止めているものを添える（伸びたときは小窓で出す） */
 function raiseToastKey(result: FineTuneRaiseResult): string | null {
   switch (result.kind) {
-    case "allReached":
-      return "calc.fineTune.raiseAllReached";
+    case "unavailable":
+      return "calc.fineTune.raiseFailed";
     case "unchanged":
+      if (result.timedOut) return "calc.fineTune.raiseReport.timeLimitReached";
       // 余りゲートで捨てたときは、足りないものより先に、配分方針を変えると伸ばせることを知らせる
       if (result.surplusGated === true) return "calc.fineTune.raiseUnchangedSurplus";
       return result.limitingFactor === null ? "calc.fineTune.raiseUnchanged" : UNCHANGED_TOAST[result.limitingFactor];
@@ -427,21 +434,14 @@ function raiseToastKey(result: FineTuneRaiseResult): string | null {
   }
 }
 
-/** 伸ばせないと分かっているときの理由（押すとトーストに出す）。伸ばせるかもしれなければ null */
-const raiseBlocked = computed(() => {
-  const check = fineTune.raiseCheck.value;
-  if (check.kind === "possible") return null;
-  const key = raiseToastKey(check);
-  return key === null ? "" : t(key);
-});
-
 async function raise(): Promise<void> {
-  // 求めている間は「LvUp中止」。押すと取り消す（下書きは押す前のまま）
+  // 求めている間は「最適化中止」。押すと取り消す（下書きは押す前のまま）
   if (fineTune.raising.value) {
     fineTune.cancelRaise();
     return;
   }
   commitPendingInput();
+  closeOpenLevelPicker();
   // 伸ばせないと分かっていれば求めず、理由だけを出す
   const check = fineTune.raiseCheck.value;
   const result = check.kind === "possible" ? await fineTune.raiseAll() : check;
@@ -449,7 +449,7 @@ async function raise(): Promise<void> {
   if (result.kind === "raised") {
     selected.value = null;
     const more = result.more;
-    const view = { options: result.options, selected: 0, version: result.version, pending: more !== null };
+    const view = { options: result.options, selected: result.selected, version: result.version, pending: more !== null };
     raiseReport.value = view;
     // かけら節約を求め終えたら、結果が違えばタブを押せるようにし、同じ（・止めた・失敗した）ならタブを消す。
     // その間に小窓を閉じた・押し直したなら何もしない。はじめに両方とも求めた（アメ節約で伸びなかった）なら待たない
@@ -464,7 +464,7 @@ async function raise(): Promise<void> {
   if (key === null) return;
   // 伸ばせなかった理由（何が足りないか・どうすれば伸びるか）は長いので、読み切れるよう長めに出し、折り返す。
   // 読んだら画面のどこかを押すとすぐ消える
-  const explains = result.kind === "unchanged" && (result.limitingFactor !== null || result.surplusGated === true);
+  const explains = result.kind === "unchanged" && (result.limitingFactor !== null || result.surplusGated === true || result.timedOut === true);
   showToast(t(key), explains ? FINE_TUNE_REASON_TOAST : {});
 }
 

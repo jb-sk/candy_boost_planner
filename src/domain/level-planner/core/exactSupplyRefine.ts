@@ -1,3 +1,4 @@
+import { usageKeyFor } from './usageKey';
 import { CANDY_VALUES, MAX_ACCEPTABLE_SURPLUS } from '../constants';
 import type { CandyInventory, SolverItemCompareMode } from '../types';
 import { addItemPriority, compareItemPriority, emptyItemPriority, itemPriorityOf } from './itemPriority';
@@ -544,7 +545,7 @@ function prepareExactRowOptions(
 }
 
 type ExactDpResult =
-  | { status: 'ok'; states: Map<string, ExactState> }
+  | { status: 'ok'; states: Map<string | number, ExactState> }
   | { status: 'inconclusive'; reason: 'too_many_transitions' | 'too_many_states'; finalStates: number };
 
 /**
@@ -570,14 +571,21 @@ function runExactRowDp(
     universalM: 0,
     universalL: 0,
   };
-  let states = new Map<string, ExactState>();
+  let states = new Map<string | number, ExactState>();
   states.set(needsSharedStockTracking ? exactStateKey(initialState) : '0|0|0', initialState);
   let transitions = 0;
+  // 同じタイプで各行の種族アメが固定なら、同じ段階の種族別使用量は全案で同じ。
+  // タイプと万能の5個数だけで状態を区別できる。さらに全行余り0なら同じ状態の評価も必ず同点。
+  const fixedSingleType = needsSharedStockTracking && workItems.every(({ row }) =>
+    row.fixedSpecies !== undefined && row.type === workItems[0].row.type);
+  const exactTies = fixedSingleType && workItems.every(({ options }) => options.every(o => o.surplus === 0));
+  const usageKey = usageKeyFor(inventory.universal, fixedSingleType ? inventory.typeCandy[workItems[0].row.type] : undefined);
 
   for (let rowIndex = 0; rowIndex < workItems.length; rowIndex++) {
     const row = workItems[rowIndex].row;
     const rowSpeciesKey = row.candyFamilyKey;
-    const next = new Map<string, ExactState>();
+    const typeStock = inventory.typeCandy[row.type] ?? { s: 0, m: 0 };
+    const next = new Map<string | number, ExactState>();
     for (const state of states.values()) {
       for (const option of workItems[rowIndex].options) {
         transitions++;
@@ -590,17 +598,18 @@ function runExactRowDp(
         const universalM = state.universalM + option.universalM;
         const universalL = state.universalL + option.universalL;
         if (speciesUsed > (inventory.species[rowSpeciesKey] ?? 0)) continue;
-        const typeStock = inventory.typeCandy[row.type] ?? { s: 0, m: 0 };
         if (typeSUsed > typeStock.s || typeMUsed > typeStock.m) continue;
         if (universalS > inventory.universal.s || universalM > inventory.universal.m || universalL > inventory.universal.l) continue;
+        const fixedKey = fixedSingleType ? usageKey(universalS, universalM, universalL, typeSUsed, typeMUsed) : undefined;
+        if (exactTies && fixedKey !== undefined && next.has(fixedKey)) continue;
         const objective = addExactSupplyObjective(state.objective, exactSupplyObjectiveFor([option], [row]));
         if (prune && cannotBeatIncumbent(objective, prune.bounds[rowIndex + 1], prune.incumbent, mode)) continue;
         const species = { ...state.species, [rowSpeciesKey]: speciesUsed };
         const typeS = { ...state.typeS, [row.type]: typeSUsed };
         const typeM = { ...state.typeM, [row.type]: typeMUsed };
-        const key = needsSharedStockTracking
+        const key = fixedKey ?? (needsSharedStockTracking
           ? exactStateKey({ species, typeS, typeM, universalS, universalM, universalL })
-          : `${universalS}|${universalM}|${universalL}`;
+          : usageKey(universalS, universalM, universalL));
         const previous = next.get(key);
         if (previous && compareExactSupplyObjective(objective, previous.objective, mode) <= 0) continue;
         next.set(key, { objective, rows: [...state.rows, option], species, typeS, typeM, universalS, universalM, universalL });
@@ -777,8 +786,9 @@ function solveExactSupplyRowsByComponents(
     universalL: number;
   };
 
-  let states = new Map<string, ComponentGlobalState>();
-  states.set('0|0|0', {
+  const usageKey = usageKeyFor(inventory.universal);
+  let states = new Map<string | number, ComponentGlobalState>();
+  states.set(usageKey(0, 0, 0), {
     objective: exactSupplyObjectiveFor([], []),
     rows: [],
     universalS: 0,
@@ -796,19 +806,20 @@ function solveExactSupplyRowsByComponents(
 
   for (let frontierIndex = 0; frontierIndex < sortedFrontiers.length; frontierIndex++) {
     const { options } = sortedFrontiers[frontierIndex];
-    const next = new Map<string, ComponentGlobalState>();
+    // この段は在庫判定で落ちる組もすべて遷移に数える。上限を超えると分かれば結合は不要。
+    if (transitions + states.size * options.length > MAX_EXACT_TRANSITIONS) {
+      return {
+        status: 'inconclusive',
+        reason: 'too_many_component_transitions',
+        selectedObjective,
+        stats: { localCandidateCounts, finalStates: states.size },
+      };
+    }
+    const next = new Map<string | number, ComponentGlobalState>();
     for (const state of states.values()) {
       for (const option of options) {
         transitions++;
         if (transitions % 1024 === 0) checkpoint?.();
-        if (transitions > MAX_EXACT_TRANSITIONS) {
-          return {
-            status: 'inconclusive',
-            reason: 'too_many_component_transitions',
-            selectedObjective,
-            stats: { localCandidateCounts, finalStates: states.size },
-          };
-        }
         const universalS = state.universalS + option.universalS;
         const universalM = state.universalM + option.universalM;
         const universalL = state.universalL + option.universalL;
@@ -816,7 +827,7 @@ function solveExactSupplyRowsByComponents(
 
         const objective = addExactSupplyObjective(state.objective, option.objective);
         if (cannotBeatIncumbent(objective, componentRemainingUpperBounds[frontierIndex + 1], selectedObjective, mode)) continue;
-        const key = `${universalS}|${universalM}|${universalL}`;
+        const key = usageKey(universalS, universalM, universalL);
         const previous = next.get(key);
         // 行の配列は、その状態を残すと決めてから写す（捨てる候補のために写さない）
         if (!previous || compareExactSupplyObjective(objective, previous.objective, mode) > 0) {

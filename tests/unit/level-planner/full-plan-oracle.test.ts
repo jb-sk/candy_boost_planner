@@ -19,6 +19,7 @@ import { boostRules } from '../../../src/domain/pokesleep/boost-config';
 import { minBoostForTarget } from '../../../src/domain/pokesleep/minBoostForTarget';
 import { dreamShardsPerCandy, maxLevel } from '../../../src/domain/pokesleep/tables';
 import { getCandyFamilyKey } from '../../../src/domain/pokesleep/candy-family';
+import { getPokemonExpType, getPokemonType } from '../../../src/domain/pokesleep/pokemon-names';
 
 type OracleCandidate = {
   pokemon: PokemonPlanInput & { targetExpInLevel: number; requestedBoostCandy: number; effectiveLevel: number; effectiveExp: number };
@@ -834,13 +835,13 @@ function leadingNoCandyRowCount(input: LevelPlannerInput, mode: SolverItemCompar
 /**
  * 全プランoracleの最良と、比べるときの配分方針。
  *
- * 余り最小は、行が2つ以上で、各行余り0〜2のゲート内でアメを要する行が1匹も到達しないとき、バランスへ切り替えて
+ * 余り最小は、行数によらず、各行余り0〜2のゲート内でアメを要する行が1匹も到達しないとき、バランスへ切り替えて
  * 到達prefix・境界・供給内訳をすべてバランスで決める（fbl01d 設計書 §14.4.3。UI の案内「到達できるポケモンが
  * 1匹もいない場合はバランスの配分に切り替えます」）。オラクルも同じ規則で切り替えて比べる
  */
 function solveByFeasibilityOracleForMode(input: LevelPlannerInput, mode: SolverItemCompareMode, label = ''): { oracle: OracleResult; mode: SolverItemCompareMode } {
   const oracle = solveByFeasibilityOracle(input, mode, label);
-  if (mode !== 'surplusFirst' || input.pokemonList.length <= 1) return { oracle, mode };
+  if (mode !== 'surplusFirst') return { oracle, mode };
   if (oracle.best.reachedPrefixCount > leadingNoCandyRowCount(input, mode)) return { oracle, mode };
   return { oracle: solveByFeasibilityOracle(input, 'surplusGateFirst', label), mode: 'surplusGateFirst' };
 }
@@ -1450,6 +1451,21 @@ describe('level planner full-plan oracle', () => {
     expect(checked).toBeGreaterThanOrEqual(20);
     // 対照: かけらで止まる行が実際にある（無ければこのテストは境界の探索を通らない）
     expect(shardStopped).toBeGreaterThanOrEqual(10);
+  });
+
+  it('seed 399と同じく1匹が未達なら、バランスに切り替えてタイプSを優先する', () => {
+    const input = caseInput({
+      pokemonList: [pokemon(0, {
+        name: 'ピカチュウ', pokedexId: 25, type: getPokemonType(25), expType: getPokemonExpType(25),
+        currentLevel: 10, targetLevel: 11,
+      })],
+      dreamShards: 2 * dreamShardsPerCandy[11],
+      candyInventory: { species: {}, typeCandy: { Electric: { s: 1, m: 0 } }, universal: { s: 1, m: 0, l: 0 } },
+    });
+    expect(solveByFeasibilityOracleForMode(input, 'surplusFirst').mode).toBe('surplusGateFirst');
+    assertSolverMatchesOracle(input, 'surplusFirst');
+    const result = solveLevelPlan({ ...input, options: { itemCompareMode: 'surplusFirst' } });
+    expect(result.pokemonResults[0].reachableLine).toMatchObject({ totalCandyUnitsUsed: 2, candySupply: { type: { s: 1 } } });
   });
 
   it('検出されたseed 300で余り1の万能S候補を落とさない', () => {

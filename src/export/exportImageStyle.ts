@@ -20,7 +20,6 @@ export type ExportImageStyle = {
   danger: string;
   natureUp: string;
   natureDown: string;
-  sectionBackground: string;
   statCardAccent: string;
   statCardPlain: string;
   statCardPrimary: string;
@@ -29,19 +28,19 @@ export type ExportImageStyle = {
   statCardLabel: string;
   statCardInk: string;
   statCardDangerInk: string;
-  barFill: string;
-  shardsBarFill: string;
-  /** 横棒の背景。未指定（null）なら塗りの色を薄く重ねる。 */
-  barTrack: string | null;
-  shardsBarTrack: string | null;
-  barFillAlpha: number;
+  stickerBoost: string;
+  stickerBoostInk: string;
+  stickerShards: string;
+  stickerShardsInk: string;
+  /** 指定時は縁とオフセット影を同じインク色で描く。 */
+  stickerOutline?: string;
   pie: [string, string, string, string, string, string, string, string];
   bodyFontFamily: string;
   headingFontFamily: string;
 };
 
-/** DOMのシステムフォントとは分離した、プレビュー画像・保存画像専用フォント。 */
-export const EXPORT_IMAGE_FONT_FAMILY = '"M PLUS 2 Variable", sans-serif';
+/** PC の育成プランと保存画像で共用する。 */
+export const EXPORT_IMAGE_FONT_FAMILY = '"Inter Variable", "Noto Sans JP Variable", sans-serif';
 
 /** base.css の既定値に一致させた静的 fallback。 */
 export const FALLBACK_STYLE: ExportImageStyle = {
@@ -55,7 +54,6 @@ export const FALLBACK_STYLE: ExportImageStyle = {
   danger: "#ef4444",
   natureUp: "#dc2626",
   natureDown: "#2563eb",
-  sectionBackground: "rgba(30, 41, 59, 0.05)",
   statCardAccent: "rgba(99, 102, 241, 0.075)",
   statCardPlain: "rgba(99, 102, 241, 0.075)",
   statCardPrimary: "rgba(99, 102, 241, 0.075)",
@@ -63,11 +61,10 @@ export const FALLBACK_STYLE: ExportImageStyle = {
   statCardLabel: "#64748b",
   statCardInk: "#1e293b",
   statCardDangerInk: "#ef4444",
-  barFill: "#ec4899",
-  shardsBarFill: "#ec4899",
-  barTrack: null,
-  shardsBarTrack: null,
-  barFillAlpha: 0.62,
+  stickerBoost: "#006abc",
+  stickerBoostInk: "#ffffff",
+  stickerShards: "#ffae00",
+  stickerShardsInk: "#4b2b00",
   pie: ["#10b981", "#6366f1", "#f59e0b", "#ec4899", "#06b6d4", "#8b5cf6", "#f97316", "#64748b"],
   bodyFontFamily: EXPORT_IMAGE_FONT_FAMILY,
   headingFontFamily: EXPORT_IMAGE_FONT_FAMILY,
@@ -100,21 +97,6 @@ export function rgbaFromTriple(triple: string | null | undefined, alpha: number,
   return `rgba(${r}, ${g}, ${b}, ${alpha})`;
 }
 
-/** CSS の 0..1 または percentage を Canvas 用の 0..1 へ正規化する。 */
-export function normalizeUnitInterval(
-  value: string | null | undefined,
-  fallback: number,
-): number {
-  const source = (value ?? "").trim();
-  if (!source) return fallback;
-  const isPercentage = source.endsWith("%");
-  const parsed = Number(isPercentage ? source.slice(0, -1) : source);
-  const normalized = isPercentage ? parsed / 100 : parsed;
-  return Number.isFinite(normalized) && normalized >= 0 && normalized <= 1
-    ? normalized
-    : fallback;
-}
-
 /**
  * export sheet 要素から現在テーマのスタイルを読む（読取専用）。
  * ブラウザ専用（getComputedStyle 依存）。
@@ -123,7 +105,6 @@ export function readExportImageStyle(el: Element): ExportImageStyle {
   const cs = getComputedStyle(el);
   const prop = (name: string) => cs.getPropertyValue(name).trim();
   const color = (name: string, fallback: string) => normalizeColor(prop(name), fallback);
-  const optionalColor = (name: string) => normalizeColor(prop(name), "") || null;
 
   const pie = Array.from({ length: 8 }, (_, i) =>
     color(`--pie-${i}`, FALLBACK_STYLE.pie[i]),
@@ -134,7 +115,6 @@ export function readExportImageStyle(el: Element): ExportImageStyle {
   const accent = color("--accent", FALLBACK_STYLE.accent);
   const highlight = color("--export-highlight", accent);
   const danger = color("--danger", FALLBACK_STYLE.danger);
-  const barFill = color("--bar-fill", FALLBACK_STYLE.barFill);
   const accentCardFallback = rgbaFromTriple(prop("--accent-rgb"), 0.075, FALLBACK_STYLE.statCardAccent);
   const dangerCardFallback = rgbaFromTriple(prop("--danger-rgb"), 0.1, FALLBACK_STYLE.statCardDanger);
 
@@ -149,7 +129,6 @@ export function readExportImageStyle(el: Element): ExportImageStyle {
     danger,
     natureUp: color("--nature-up", FALLBACK_STYLE.natureUp),
     natureDown: color("--nature-down", FALLBACK_STYLE.natureDown),
-    sectionBackground: rgbaFromTriple(prop("--ink-rgb"), 0.05, FALLBACK_STYLE.sectionBackground),
     statCardAccent: color("--export-card-accent-bg", accentCardFallback),
     statCardPlain: color("--export-card-plain-bg", accentCardFallback),
     statCardPrimary: color("--export-card-primary-bg", accentCardFallback),
@@ -157,14 +136,11 @@ export function readExportImageStyle(el: Element): ExportImageStyle {
     statCardLabel: color("--export-card-label", muted),
     statCardInk: color("--export-card-ink", ink),
     statCardDangerInk: color("--export-card-danger-ink", color("--export-danger", danger)),
-    barFill,
-    shardsBarFill: color("--bar-shards-fill", barFill),
-    barTrack: optionalColor("--export-bar-track"),
-    shardsBarTrack: optionalColor("--export-shards-bar-track"),
-    barFillAlpha: normalizeUnitInterval(
-      prop("--export-bar-fill-opacity"),
-      FALLBACK_STYLE.barFillAlpha,
-    ),
+    stickerBoost: color("--sticker-boost", FALLBACK_STYLE.stickerBoost),
+    stickerBoostInk: color("--sticker-boost-ink", FALLBACK_STYLE.stickerBoostInk),
+    stickerShards: color("--sticker-shards", FALLBACK_STYLE.stickerShards),
+    stickerShardsInk: color("--sticker-shards-ink", FALLBACK_STYLE.stickerShardsInk),
+    stickerOutline: color("--sticker-outline", "") || undefined,
     pie,
     bodyFontFamily: EXPORT_IMAGE_FONT_FAMILY,
     headingFontFamily: EXPORT_IMAGE_FONT_FAMILY,

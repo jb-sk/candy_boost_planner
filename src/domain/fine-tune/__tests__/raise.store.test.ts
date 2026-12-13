@@ -10,7 +10,9 @@ import type { ItemCompareMode, LevelPlannerInput, LevelPlannerResult } from "../
 import { canAutoAdjustBoost, stockReachesTarget, type BoostLocks } from "../draft";
 import { __boostPlanTestHooks, planBoosts } from "../boostPlan";
 import { PLANNER_DEADLINE_MS } from "../../level-planner/constants";
-import { getPokemonExpType } from "../../pokesleep/pokemon-names";
+import { getPokemonExpType, getPokemonType } from "../../pokesleep/pokemon-names";
+import type { GameDate } from "../../pokesleep/game-date";
+import type { ExpGainNature } from "../../types";
 import {
   RAISE_MAX_REPAIRS,
   RAISE_TIME_BUDGET_MS,
@@ -28,9 +30,8 @@ import {
 } from "../raise";
 
 /**
- * 本物のストアとソルバーで「全体のLvを伸ばす」を確かめる。
- * テストデータは実在のポケモン。`build` はEXPタイプ 600・性格 normal で行を作るので、EXPタイプが 600 のポケモン
- * （pokemon-master の expType。フシギダネ 1・ヒトカゲ 4・ゼニガメ 7・ピカチュウ 25・イーブイ 133）だけを使う
+ * 本物のストアとソルバーで「最適化」を確かめる。
+ * テストデータは実在のポケモン。タイプとEXPタイプは図鑑から取得する。
  */
 
 const t = ((key: string) => key) as unknown as Composer["t"];
@@ -58,8 +59,11 @@ function installLocalStorageMock() {
 interface RowSpec {
   boxId: string;
   pokedexId: number;
+  form?: number;
+  nature?: ExpGainNature;
   /** 現在Lv。省略は 10 */
   src?: number;
+  expRemaining?: number;
   dst: number;
   /** 明示アメブ。省略は導出 */
   boost?: number;
@@ -90,15 +94,19 @@ describe("raiseLevels: 本物のストアとソルバー", () => {
     cancelPersist();
   });
 
-  function build(world: World) {
-    const store: CalcStore = createCalcStore({ locale: ref("ja"), t });
+  function build(world: World, currentGameDate?: GameDate) {
+    const store: CalcStore = createCalcStore({ locale: ref("ja"), t, currentGameDate });
     store.setSlotBoostKind(world.boostKind ?? "full");
     store.onBoostCandyRemainingInput(String(world.boostLimit));
     store.onTotalShardsInput(String(world.shards));
     for (const [dex, count] of world.species) store.updateSpeciesCandy(dex, count);
     store.updateUniversalCandy(world.universal ?? { s: 0, m: 0, l: 0 });
     for (const spec of world.rows) {
-      addBoxRow(store, { boxId: spec.boxId, pokedexId: spec.pokedexId, srcLevel: spec.src ?? 10, dstLevelDefault: spec.dst, expType: getPokemonExpType(spec.pokedexId), nature: "normal" });
+      addBoxRow(store, {
+        boxId: spec.boxId, pokedexId: spec.pokedexId, srcLevel: spec.src ?? 10, dstLevelDefault: spec.dst,
+        pokemonType: getPokemonType(spec.pokedexId, spec.form), expType: getPokemonExpType(spec.pokedexId, spec.form),
+        nature: spec.nature ?? "normal", expRemaining: spec.expRemaining,
+      });
       const id = store.rows.value[store.rows.value.length - 1]!.id;
       if (spec.boost !== undefined) store.onRowBoostCandy(id, String(spec.boost));
     }
@@ -267,6 +275,7 @@ describe("raiseLevels: 本物のストアとソルバー", () => {
         { boxId: "e", pokedexId: 133, dst: 20, boost: 0 },
       ],
     });
+    store.setItemCompareMode("surplusGateFirst");
     const [, e] = store.rows.value.map((r) => r.id) as [string, string];
     const keys: string[] = [];
     const run = input(store, 3000, {
@@ -315,6 +324,7 @@ describe("raiseLevels: 本物のストアとソルバー", () => {
 
   it("配り方が同じになる節約するものは、同じ入力を解き直さず、1つの通りにまとめる", async () => {
     const store = build(SLOT_SHARED);
+    store.setItemCompareMode("surplusGateFirst");
     const keys: string[] = [];
     const run = input(store, 450, {
       initialResult: solveOf(store, store.rows.value),
@@ -342,6 +352,7 @@ describe("raiseLevels: 本物のストアとソルバー", () => {
   describe("2行を同時に動かさないと伸びない場面", () => {
     it("ピカチュウ・イーブイを同時に動かせば、ヒトカゲが伸びる。1行だけでは解かずに伸びないと分かる", async () => {
       const store = build(SIMULTANEOUS);
+      store.setItemCompareMode("surplusGateFirst");
       const [p, e, h] = store.rows.value.map((r) => r.id) as [string, string, string];
       const before = solveOf(store, store.rows.value);
       expect(lineOf(before, h).candyDemandMet).toBe(false);
@@ -381,7 +392,7 @@ describe("raiseLevels: 本物のストアとソルバー", () => {
   }
   function repairWorld(fake: { times: number; shape: (result: LevelPlannerResult, ctx: FakeContext) => LevelPlannerResult }, mode?: ItemCompareMode) {
     const store = build(SIMULTANEOUS);
-    if (mode !== undefined) store.setItemCompareMode(mode);
+    store.setItemCompareMode(mode ?? "surplusGateFirst");
     const ids = store.rows.value.map((r) => r.id);
     const before = solveOf(store, store.rows.value);
     const initialKey = JSON.stringify(store.evaluateRows(store.rows.value).plannerInput);
@@ -440,7 +451,8 @@ describe("raiseLevels: 本物のストアとソルバー", () => {
     // アメ節約で解いている間に上限を超え、採れなかった: かけら節約も解かない
     let clock = 0;
     const w = repairWorld({ times: 99, shape: (r, ctx) => { clock = 9000; return shortOfCandy(r, ctx); } });
-    expect((await raiseLevels({ ...w.run, savings: ["candy", "shards"], now: () => clock, timeBudgetMs: 8000 })).kind).toBe("unchanged");
+    expect(await raiseLevels({ ...w.run, savings: ["candy", "shards"], now: () => clock, timeBudgetMs: 8000 }))
+      .toEqual({ kind: "unchanged", limitingFactor: null, timedOut: true });
     expect(w.keys).toHaveLength(1);
   });
 
@@ -457,6 +469,584 @@ describe("raiseLevels: 本物のストアとソルバー", () => {
     expect(ng.keys).toHaveLength(1);
   });
 
+  it("EXP最大でドオーとヌオーの共有在庫を含めて不足を判定し、ダークライまでの配分を確定する", async () => {
+    const store = build({
+      boostLimit: 3500, shards: 12_500_000, species: [[711, 500], [980, 300]],
+      universal: { s: 410, m: 105, l: 9 },
+      rows: [
+        { boxId: "gourgeist", pokedexId: 711, form: 9, src: 1, dst: 70 },
+        { boxId: "clodsire", pokedexId: 980, dst: 60 },
+        { boxId: "darkrai", pokedexId: 491, src: 25, dst: 60, boost: 1015 },
+        { boxId: "quagsire", pokedexId: 195, nature: "down", src: 30, dst: 60, boost: 0 },
+      ],
+    });
+    store.setItemCompareMode("legacyImproved");
+    store.updateTypeCandy("Poison", { m: 4 });
+    store.updateTypeCandy("Water", { s: 12 });
+    const initialResult = solveOf(store, store.rows.value);
+    expect(initialResult.performance?.prefixSearch).toMatchObject({ maxFeasiblePrefix: 2, inconclusive: 0, rejected: 0 });
+    expect(initialResult.performance?.boundarySearch).toMatchObject({ targetTotalCandy: 2670, selectedTotalCandy: 2643 });
+    expect(initialResult.pokemonResults.map(p => p.reachableLine.level)).toEqual([70, 60, 59, 31]);
+    expect(check(store, undefined, initialResult)).toEqual({ kind: "possible" });
+    const run = input(store, 3500, { initialResult });
+    expect(await raiseLevels(run)).toEqual({ kind: "unchanged", limitingFactor: "candy" });
+    expect(run.solves()).toBe(0);
+  });
+
+  describe("余り最小の候補を通常計算で比較する", () => {
+    it("追加候補の行を評価している間に期限を過ぎたら、その候補の計算は始めない", async () => {
+      const store = build({
+        boostLimit: 10, shards: 100_000, species: [[25, 100]],
+        rows: [{ boxId: "pikachu", pokedexId: 25, dst: 11, boost: 0 }],
+      });
+      store.setItemCompareMode("surplusFirst");
+      let clock = 0;
+      const run = input(store, 10, {
+        initialResult: solveOf(store, store.rows.value),
+        now: () => clock, timeBudgetMs: 100,
+        deps: {
+          withExplicitBoost: store.withExplicitBoost,
+          evaluateRows: (rows, species) => {
+            const evaluated = store.evaluateRows(rows, species);
+            // モデル案の計算後に試す中間の個数で、入力の準備中に時間切れにする。
+            if (evaluated.plannerInput?.pokemonList[0]?.requestedBoostCandy === 1) clock = 101;
+            return evaluated;
+          },
+        },
+      });
+      const solve = run.solve;
+      const out = await raiseLevels({ ...run, solve: async plan => {
+        expect(clock).toBeLessThanOrEqual(100);
+        return solve(plan);
+      } });
+      expect(firstOf(out).report.timedOut).toBe(true);
+    });
+
+    it("ミニ19枠で上の余り0と目標を守り、ピカチュウをLv11・106 EXPまで伸ばす", async () => {
+      const store = build({
+        boostKind: "mini", boostLimit: 19, shards: 6028, species: [[1, 13], [25, 26]],
+        universal: { s: 3, m: 2, l: 1 },
+        // Lv9を入力後にアメブ25個を指定すると目標はLv13・283 EXPに変わる。
+        rows: [{ boxId: "bulbasaur", pokedexId: 1, src: 17, dst: 21, boost: 14 },
+          { boxId: "pikachu", pokedexId: 25, src: 8, dst: 9, boost: 25 }],
+      });
+      store.setItemCompareMode("surplusFirst");
+      const initialResult = solveOf(store, store.rows.value);
+      expect(initialResult.pokemonResults[1]!.reachableLine).toMatchObject({ level: 8, expInLevel: 160 });
+      const out = await raiseLevels(input(store, 19, { initialResult }));
+      if (out.kind !== "raised") throw new Error(out.kind);
+      expect(out.options).toHaveLength(2);
+      for (const option of out.options) {
+        expect(option.result.pokemonResults.map(p => p.reachableLine)).toMatchObject([
+          { level: 21, expInLevel: 36, boostedCandyUnits: 8, surplusCandyValue: 0 },
+          { level: 11, expInLevel: 106, boostedCandyUnits: 0, surplusCandyValue: 0 },
+        ]);
+      }
+    });
+
+    it("ミニ31枠で万能Lをピカチュウとゼニガメに分割できない場合は配分を変えない", async () => {
+      const store = build({
+        boostKind: "mini", boostLimit: 31, shards: 7026, species: [[25, 12], [7, 17]],
+        universal: { s: 3, m: 0, l: 1 },
+        rows: [{ boxId: "pikachu", pokedexId: 25, src: 7, dst: 9, boost: 12 },
+          { boxId: "squirtle", pokedexId: 7, src: 6, dst: 9, boost: 31 }],
+      });
+      store.setItemCompareMode("surplusFirst");
+      expect((await raiseLevels(input(store, 31))).kind).toBe("unchanged");
+    });
+
+    it("追加案で時間切れになっても、最初の探索で再評価が必要になった保留案を先に調べる", async () => {
+      const dex = [980, 195, 7, 25, 26];
+      const store = build({
+        boostKind: "mini", boostLimit: 55, shards: 999_999, species: [[980, 16], [7, 31], [25, 61]],
+        universal: { s: 47, m: 0, l: 2 },
+        rows: [
+          { boxId: "clodsire", pokedexId: 980, dst: 16 },
+          { boxId: "quagsire", pokedexId: 195, dst: 17, nature: "down" },
+          { boxId: "squirtle", pokedexId: 7, dst: 14, nature: "up" },
+          { boxId: "pikachu", pokedexId: 25, dst: 15 },
+          { boxId: "raichu", pokedexId: 26, dst: 16, nature: "down" },
+        ],
+      });
+      for (const id of dex) store.updateTypeCandy(getPokemonType(id), { s: 4, m: 0 });
+      store.setItemCompareMode("surplusFirst");
+      let clock = 0;
+      const calls: string[] = [];
+      const out = await raiseLevels(input(store, 55, {
+        initialResult: solveOf(store, store.rows.value), now: () => clock, timeBudgetMs: 100,
+        deps: {
+          withExplicitBoost: store.withExplicitBoost,
+          evaluateRows: (rows, species) => {
+            const evaluated = store.evaluateRows(rows, species);
+            // かけら節約タブの暫定案から作った候補の準備中に期限を超える。
+            if (evaluated.plannerInput?.pokemonList.map(p => p.requestedBoostCandy).join(",") === "0,25,2,0,0") clock = 101;
+            return evaluated;
+          },
+        },
+        solve: async plan => {
+          calls.push(plan.pokemonList.map(row => row.requestedBoostCandy).join(","));
+          return solveLevelPlan(plan);
+        },
+      }));
+      expect(firstOf(out).report.timedOut).toBe(true);
+      expect(calls).not.toContain("0,25,2,0,0");
+      expect(calls).toContain("29,25,0,0,0");
+      expect(calls).toContain("31,23,0,0,0");
+    });
+
+    it("55枠でミニリュウとラティアスのかけら節約案を調整し、全列挙と同じ余り0にする", async () => {
+      const store = build({
+        boostLimit: 55, shards: 999_999, species: [[147, 50], [380, 10]],
+        universal: { s: 17, m: 2, l: 0 },
+        rows: [{ boxId: "dratini", pokedexId: 147, dst: 15, nature: "up" },
+          { boxId: "latias", pokedexId: 380, dst: 15, nature: "up" }],
+      });
+      store.setItemCompareMode("surplusFirst");
+      const run = input(store, 55, { initialResult: solveOf(store, store.rows.value), now: () => 0 });
+      const out = await raiseLevels(run);
+      if (out.kind !== "raised") throw new Error(out.kind);
+      const option = out.options.find(o => o.savings.includes("shards"))!;
+      const lines = option.result.pokemonResults.map(p => p.reachableLine);
+      // 最初の候補だけではアメブ0・2で余り1。両方を2個にすると節約の許容範囲内で余り0になる。
+      expect(lines.map(l => [l.boostedCandyUnits, l.effectiveTargetReached, l.surplusCandyValue]))
+        .toEqual([[2, true, 0], [2, true, 0]]);
+      expect(lines.reduce((n, l) => n + l.dreamShardsUsed, 0)).toBe(8186);
+      expect(run.solves()).toBeLessThanOrEqual(120);
+    });
+
+    // アメブ要求を全列挙したときの両タブの結果。先頭からの達成数、境界のLvとEXP、
+    // 余り、アメ消費、かけら消費、各行のアメブ実使用数を比較する。
+    it.each([
+      {
+        name: "3匹の配分を一緒に変えて両タブの余りを0にする",
+        world: {
+          species: [[25, 33], [133, 36], [39, 18]], universal: { s: 3, m: 2, l: 0 },
+          rows: [{ boxId: "pikachu", pokedexId: 25, dst: 16 },
+            { boxId: "eevee", pokedexId: 133, dst: 16, nature: "up" },
+            { boxId: "jigglypuff", pokedexId: 39, dst: 15, nature: "up" }],
+        },
+        types: [[25, 2, 1], [133, 1, 0], [39, 3, 0]],
+        expected: [[3, 0, 0, 0, 135, 11833, [4, 12, 5]], [3, 0, 0, 0, 152, 9217, [0, 3, 1]]],
+      },
+      {
+        name: "ドオーとヌオーで種族アメ、ヌオーとゼニガメでタイプアメを共有する",
+        world: {
+          species: [[980, 57], [7, 24]], universal: { s: 0, m: 3, l: 0 },
+          rows: [{ boxId: "clodsire", pokedexId: 980, dst: 15, nature: "up" },
+            { boxId: "quagsire", pokedexId: 195, dst: 15, nature: "down" },
+            { boxId: "squirtle", pokedexId: 7, dst: 15, nature: "down", boost: 16 }],
+        },
+        types: [[980, 1, 1], [7, 3, 0]],
+        expected: [[3, 0, 0, 0, 142, 12010, [4, 9, 8]], [3, 0, 0, 0, 158, 9584, [1, 0, 4]]],
+      },
+      {
+        name: "未達のゼニガメのEXPを維持しながらかけらを減らす",
+        world: {
+          species: [[980, 37], [7, 23]], universal: { s: 9, m: 1, l: 0 },
+          rows: [{ boxId: "clodsire", pokedexId: 980, dst: 14, nature: "down" },
+            { boxId: "quagsire", pokedexId: 195, dst: 16, nature: "down" },
+            { boxId: "squirtle", pokedexId: 7, dst: 16, nature: "down", boost: 19 }],
+        },
+        types: [[980, 3, 0], [7, 3, 0]],
+        expected: [[2, 12, 302, 0, 131, 11362, [6, 7, 8]], [2, 12, 302, 0, 131, 11362, [6, 7, 8]]],
+      },
+      {
+        name: "ミニでアメ消費が同じならかけらが1少ない案を選ぶ",
+        world: {
+          boostKind: "mini", species: [[1, 27], [4, 50], [7, 22]], universal: { s: 3, m: 2, l: 0 },
+          rows: [{ boxId: "bulbasaur", pokedexId: 1, dst: 14 },
+            { boxId: "charmander", pokedexId: 4, dst: 16, nature: "up" },
+            { boxId: "squirtle", pokedexId: 7, dst: 14 }],
+        },
+        types: [[1, 3, 1], [4, 1, 1], [7, 2, 0]],
+        expected: [[3, 0, 0, 0, 109, 9135, [5, 6, 10]], [3, 0, 0, 0, 128, 7212, [0, 2, 0]]],
+      },
+      {
+        name: "ミニでかけらの上限内に収めて余りを0にする",
+        world: {
+          boostKind: "mini", shards: 9277, species: [[25, 16], [133, 20], [39, 30]], universal: { s: 5, m: 0, l: 0 },
+          rows: [{ boxId: "pikachu", pokedexId: 25, dst: 14, nature: "up" },
+            { boxId: "eevee", pokedexId: 133, dst: 14, nature: "down" },
+            { boxId: "jigglypuff", pokedexId: 39, dst: 15, boost: 21 }],
+        },
+        types: [[25, 2, 1], [133, 0, 1], [39, 1, 1]],
+        expected: [[3, 0, 0, 0, 109, 9075, [9, 2, 10]], [3, 0, 0, 0, 118, 8142, [3, 2, 7]]],
+      },
+    ] satisfies Array<{
+      name: string;
+      world: Omit<World, "boostLimit" | "shards"> & { shards?: number };
+      types: Array<[number, number, number]>;
+      expected: Array<(number | number[])[]>;
+    }>)("21枠で全列挙と一致する — $name", async ({ world, types, expected }) => {
+      const store = build({ boostLimit: 21, shards: 999_999, ...world });
+      for (const [dex, s, m] of types) store.updateTypeCandy(getPokemonType(dex), { s, m });
+      store.setItemCompareMode("surplusFirst");
+      const run = input(store, 21, { initialResult: solveOf(store, store.rows.value), now: () => 0 });
+      const out = await raiseLevels(run);
+      if (out.kind !== "raised") throw new Error(out.kind);
+      expect(out.options.map(option => {
+        const lines = option.result.pokemonResults.map(p => p.reachableLine);
+        const i = lines.findIndex(l => !l.candyDemandMet);
+        return [i < 0 ? lines.length : i, lines[i]?.level ?? 0, lines[i]?.expInLevel ?? 0,
+          lines.reduce((n, l) => n + l.surplusCandyValue, 0),
+          lines.reduce((n, l) => n + l.totalCandyUnitsUsed, 0),
+          lines.reduce((n, l) => n + l.dreamShardsUsed, 0), lines.map(l => l.boostedCandyUnits)];
+      })).toEqual(expected);
+      expect(run.solves()).toBeLessThanOrEqual(120);
+    });
+
+    it("ミニ9枠でプリンが全列挙と同じLv13・282 EXPに届く2案を比較する", async () => {
+      const store = build({
+        boostKind: "mini", boostLimit: 9, shards: 999_999,
+        species: [[25, 41], [133, 24], [39, 11], [147, 13], [54, 56]],
+        universal: { s: 3, m: 0, l: 0 },
+        rows: [
+          { boxId: "pikachu", pokedexId: 25, dst: 14, nature: "down" },
+          { boxId: "eevee", pokedexId: 133, dst: 13 },
+          { boxId: "jigglypuff", pokedexId: 39, dst: 14, nature: "up" },
+          { boxId: "dratini", pokedexId: 147, dst: 15 },
+          { boxId: "psyduck", pokedexId: 54, dst: 14, nature: "up" },
+        ],
+      });
+      for (const [dex, s] of [[25, 1], [133, 0], [39, 2], [147, 2], [54, 3]] as const) {
+        store.updateTypeCandy(getPokemonType(dex), { s, m: 1 });
+      }
+      store.setItemCompareMode("surplusFirst");
+      const run = input(store, 9, { initialResult: solveOf(store, store.rows.value), now: () => 0 });
+      const out = await raiseLevels(run);
+      if (out.kind !== "raised") throw new Error(out.kind);
+      // 2・2・5・0・0 でも282 EXPだが、かけらを6個多く使う。従来の探索では235 EXP。
+      expect(out.options).toHaveLength(2);
+      for (const option of out.options) {
+        const lines = option.result.pokemonResults.map(p => p.reachableLine);
+        expect(lines.map(l => l.boostedCandyUnits)).toEqual([2, 5, 2, 0, 0]);
+        expect(lines[2]).toMatchObject({ level: 13, expInLevel: 282, surplusCandyValue: 0 });
+        expect(lines.reduce((n, l) => n + l.totalCandyUnitsUsed, 0)).toBe(176);
+        expect(lines.reduce((n, l) => n + l.dreamShardsUsed, 0)).toBe(10_594);
+      }
+      expect(run.solves()).toBeLessThanOrEqual(3 + 2); // モデル案3回と同じ到達上限の2案
+    });
+
+    it("全員達成なら両タブの節約の許容幅を別々に扱い、2,002通りの全列挙と一致する", async () => {
+      const store = build({
+        boostLimit: 9, shards: 999_999, species: [[1, 42], [4, 15], [7, 33], [25, 21], [133, 12]],
+        universal: { s: 9, m: 2, l: 0 },
+        rows: [
+          { boxId: "bulbasaur", pokedexId: 1, dst: 13 },
+          { boxId: "charmander", pokedexId: 4, dst: 13 },
+          { boxId: "squirtle", pokedexId: 7, dst: 15 },
+          { boxId: "pikachu", pokedexId: 25, dst: 14, nature: "up" },
+          { boxId: "eevee", pokedexId: 133, dst: 14, nature: "up" },
+        ],
+      });
+      for (const [dex, s, m] of [[1, 1, 0], [4, 2, 0], [7, 0, 1], [25, 1, 0], [133, 2, 0]] as const) {
+        store.updateTypeCandy(getPokemonType(dex), { s, m });
+      }
+      store.setItemCompareMode("surplusFirst");
+      const run = input(store, 9, { initialResult: solveOf(store, store.rows.value), now: () => 0 });
+      const out = await raiseLevels(run);
+      if (out.kind !== "raised") throw new Error(out.kind);
+      expect(out.options.map(o => {
+        const lines = o.result.pokemonResults.map(p => p.reachableLine);
+        expect(lines.every(l => l.candyDemandMet && !l.surplusCandyValue)).toBe(true);
+        return [lines.map(l => l.boostedCandyUnits), lines.reduce((n, l) => n + l.totalCandyUnitsUsed, 0),
+          lines.reduce((n, l) => n + l.dreamShardsUsed, 0)];
+      })).toEqual([[[0, 0, 5, 3, 1], 165, 10_545], [[0, 0, 2, 2, 1], 169, 9_947]]);
+      expect(run.solves()).toBeLessThanOrEqual(30);
+    });
+
+    it("種族アメだけでプリンが育たない場合も、同じ到達点の3,003通りから下位行まで比べる", async () => {
+      const store = build({
+        boostKind: "mini", boostLimit: 10, shards: 999_999,
+        species: [[25, 83], [133, 41], [39, 0], [147, 77], [54, 71]],
+        rows: [
+          { boxId: "pikachu", pokedexId: 25, dst: 14 },
+          { boxId: "eevee", pokedexId: 133, dst: 13, nature: "up" },
+          { boxId: "jigglypuff", pokedexId: 39, dst: 14, nature: "up" },
+          { boxId: "dratini", pokedexId: 147, dst: 14, nature: "up" },
+          { boxId: "psyduck", pokedexId: 54, dst: 14 },
+        ],
+      });
+      store.setItemCompareMode("surplusFirst");
+      const run = input(store, 10, { initialResult: solveOf(store, store.rows.value), now: () => 0 });
+      const out = await raiseLevels(run);
+      if (out.kind !== "raised") throw new Error(out.kind);
+      const lines = out.options[0].result.pokemonResults.map(p => p.reachableLine);
+      expect(lines.map(l => l.boostedCandyUnits)).toEqual([5, 0, 0, 0, 5]);
+      expect(lines.reduce((n, l) => n + l.dreamShardsUsed, 0)).toBe(9000);
+      expect(run.solves()).toBeLessThanOrEqual(8);
+    });
+
+    it("10匹で万能アメだけを併用するときは、余りのある3匹を同時に調整する", async () => {
+      const dex = [1, 4, 7, 25, 133, 147, 380, 39, 54, 52];
+      const store = build({
+        boostLimit: 3500, shards: 99_999_999, species: dex.map(id => [id, 150]),
+        universal: { s: 100, m: 25, l: 8 },
+        rows: dex.map(id => ({ boxId: String(id), pokedexId: id, dst: 35 })),
+      });
+      store.setItemCompareMode("surplusFirst");
+      const run = input(store, 3500, { initialResult: solveOf(store, store.rows.value), now: () => 0 });
+      const out = await raiseLevels(run);
+      if (out.kind !== "raised") throw new Error(out.kind);
+      const option = out.options.find(o => o.savings.includes("shards"))!;
+      const lines = option.result.pokemonResults.map(p => p.reachableLine);
+      expect(lines.every(l => l.effectiveTargetReached && l.surplusCandyValue === 0)).toBe(true);
+      expect(lines.reduce((n, l) => n + l.dreamShardsUsed, 0)).toBeLessThanOrEqual(930_527);
+      expect(run.solves()).toBeLessThanOrEqual(120);
+    });
+
+    it("10匹達成後は両方の余り0案に勝てない候補を省き、両タブの節約結果を保つ", async () => {
+      const dex = [1, 4, 7, 25, 133, 147, 380, 39, 54, 52];
+      const store = build({
+        boostLimit: 3500, shards: 99_999_999, species: dex.map(id => [id, 150]),
+        universal: { s: 100, m: 25, l: 8 },
+        rows: dex.map(id => ({ boxId: String(id), pokedexId: id, dst: 35 })),
+      });
+      for (const id of dex) store.updateTypeCandy(getPokemonType(id), { s: 4, m: 3 });
+      store.setItemCompareMode("surplusFirst");
+      const initialResult = solveOf(store, store.rows.value);
+      const run = input(store, 3500, { initialResult, now: () => 0 });
+      const out = await raiseLevels(run);
+      if (out.kind !== "raised") throw new Error(out.kind);
+      // 全119候補を解いたときと同じアメ・かけら消費。実行時間ではなく再計算の回数を検査する。
+      expect(run.solves()).toBeLessThanOrEqual(3);
+      expect(out.options.map(({ result }) => {
+        const lines = result.pokemonResults.map(p => p.reachableLine);
+        expect(lines.every(l => l.effectiveTargetReached && l.surplusCandyValue === 0)).toBe(true);
+        return [lines.reduce((n, l) => n + l.totalCandyUnitsUsed, 0), lines.reduce((n, l) => n + l.dreamShardsUsed, 0)];
+      })).toEqual([[2408, 1_208_666], [3737, 717_675]]);
+    }, 15_000);
+
+    it("睡眠目標を含む10匹で、余り0のクレセリアに届かない候補を除いて両タブの配分を保つ", async () => {
+      const store = build({
+        boostLimit: 3500, shards: 10_000_000,
+        species: [[702, 100], [380, 507], [780, 656], [245, 478], [442, 223], [488, 500], [317, 272]],
+        universal: { s: 432, m: 102, l: 9 },
+        rows: [
+          { boxId: "dedenne1", pokedexId: 702, src: 65, dst: 70, boost: 0 },
+          { boxId: "latias", pokedexId: 380, src: 60, dst: 70, boost: 425 },
+          { boxId: "drampa", pokedexId: 780, src: 25, dst: 60, boost: 696, nature: "down" },
+          { boxId: "suicune", pokedexId: 245, src: 61, dst: 65, boost: 383, nature: "down" },
+          { boxId: "dedenne2", pokedexId: 702, src: 63, dst: 70, boost: 0, nature: "down" },
+          { boxId: "spiritomb", pokedexId: 442, src: 63, dst: 70, boost: 123 },
+          { boxId: "cresselia", pokedexId: 488, src: 25, dst: 70, boost: 0 },
+          { boxId: "heracross", pokedexId: 214, src: 25, dst: 70, boost: 0 },
+          { boxId: "vikavolt", pokedexId: 738, src: 25, dst: 60, boost: 0, nature: "down" },
+          { boxId: "swalot", pokedexId: 317, src: 57, expRemaining: 980, dst: 60, boost: 0, nature: "down" },
+        ],
+      }, "2026-12-13");
+      store.setItemCompareMode("surplusFirst");
+      store.updateTypeCandy("Dragon", { s: 13 });
+      store.updateTypeCandy("Dark", { m: 3 });
+      store.updateTypeCandy("Psychic", { s: 18, m: 10 });
+      store.updateTypeCandy("Bug", { m: 1 });
+      store.updateSleepSettings({
+        dailySleepHours: 13, growthIncenseNormalPerWeek: 1,
+        growthIncenseGsdDays: { beforeFullMoon: false, fullMoon: true, afterFullMoon: true },
+      });
+      store.setRowSleepTarget(store.rows.value[2]!.id, 1000);
+      store.setRowSleepTarget(store.rows.value[9]!.id, 2000);
+      const initialResult = solveOf(store, store.rows.value);
+      expect(initialResult.summary.dreamShardsRemaining).toBe(1_234_342);
+      expect(initialResult.pokemonResults[6]!.reachableLine).toMatchObject({ level: 49, expInLevel: 818 });
+      const run = input(store, 3500, { initialResult, now: () => 0 });
+      const out = await raiseLevels(run);
+      if (out.kind !== "raised") throw new Error(out.kind);
+      // 変更前に時間制限を外して121回再計算した結果。実行時間の代わりに呼び出し回数を検査する。
+      expect(run.solves()).toBeLessThanOrEqual(9);
+      for (const option of out.options) {
+        const carryover = option.savings[0] === "candy" ? 17 : 11;
+        expect(option.result.pokemonResults[7]!.reachableLine.surplusCandyValue).toBe(carryover);
+        expect(option.report.surplus).toEqual({ before: 0, after: 0 });
+        expect(option.report.carryover).toEqual({ before: 0, after: carryover });
+      }
+      expect(out.options.map(({ result }) => {
+        const lines = result.pokemonResults.map(p => p.reachableLine);
+        expect(lines[6]).toMatchObject({ level: 58, expInLevel: 760 });
+        expect(lines[9]).toMatchObject({ totalCandyUnitsUsed: 0, expToTarget: 6452, surplusExp: 0 });
+        expect(lines.slice(0, 7).every(l => l.surplusCandyValue === 0)).toBe(true);
+        return [lines.map(l => l.boostedCandyUnits), lines.reduce((n, l) => n + l.totalCandyUnitsUsed, 0), result.summary.dreamShardsRemaining];
+      })).toEqual([
+        [[1, 315, 781, 299, 73, 61, 1325, 0, 0, 0], 7157, 56],
+        [[0, 316, 781, 299, 73, 61, 1325, 0, 0, 0], 7163, 86],
+      ]);
+    }, 15_000);
+
+    function buildRaichuTeam() {
+      const store = build({
+        boostLimit: 3500, shards: 10_000_000, species: [[133, 500], [25, 300]],
+        universal: { s: 400, m: 100, l: 12 },
+        rows: [
+          { boxId: "eevee", pokedexId: 133, form: 1, src: 1, dst: 70 },
+          { boxId: "pikachu", pokedexId: 25, form: 11, dst: 60 },
+          { boxId: "mew", pokedexId: 151, src: 25, dst: 60, boost: 1015 },
+          { boxId: "raichu", pokedexId: 26, src: 30, dst: 60, boost: 0 },
+        ],
+      });
+      store.setItemCompareMode("surplusFirst");
+      return store;
+    }
+
+    it("ライチュウの在庫上限43個分の到達を保ち、両タブでかけら消費の下限を達成する", async () => {
+      const store = buildRaichuTeam();
+      const initialResult = solveOf(store, store.rows.value);
+      expect(initialResult.performance?.boundarySearch).toMatchObject({
+        targetTotalCandy: 1581, selectedTotalCandy: 43, checkedLowerTotals: 1, selectedBoundaryExpInLevel: 346,
+      });
+      const run = input(store, 3500, { initialResult, now: () => 0 });
+      const out = await raiseLevels(run);
+      if (out.kind !== "raised") throw new Error(out.kind);
+      expect(out.options).toHaveLength(2);
+      expect(run.solves()).toBe(1);
+      for (const option of out.options) {
+        const lines = option.result.pokemonResults.map(p => p.reachableLine);
+        expect(lines.map(l => l.boostedCandyUnits)).toEqual([890, 870, 1719, 21]);
+        expect(lines[3]).toMatchObject({ level: 31, expInLevel: 346, totalCandyUnitsUsed: 22,
+          candySupply: { species: 1, universal: { s: 7, m: 0, l: 0 } } });
+        expect(option.report.shardsRemaining.after - option.report.shardsRemaining.before).toBe(1_007_273);
+        expect(option.result.summary.totalDreamShardsUsed).toBe(6_317_021);
+        expect(option.report.surplus?.after).toBe(0);
+        expect(option.report.candyUsed.after).toBe(5200);
+        expect(compareResults(option.result, initialResult, store.rows.value)).toBe(0);
+        expect(solveOf(store, option.rows).pokemonResults.map(p => p.reachableLine)).toEqual(lines);
+      }
+      const again = input(store, 3500, { rows: out.options[0].rows, initialResult: out.options[0].result, now: () => 0 });
+      expect((await raiseLevels(again)).kind).toBe("unchanged");
+      expect(again.solves()).toBe(0);
+    }, 15_000);
+
+    it("ライチュウのアメブを固定したら、下限案で動かさず上位3匹だけで節約する", async () => {
+      const store = buildRaichuTeam();
+      const run = input(store, 3500, { initialResult: solveOf(store, store.rows.value), now: () => 0,
+        boostLocks: { [store.rows.value[3].id]: true } });
+      const out = await raiseLevels(run);
+      if (out.kind !== "raised") throw new Error(out.kind);
+      expect(out.options).toHaveLength(2);
+      for (const option of out.options) {
+        const lines = option.result.pokemonResults.map(p => p.reachableLine);
+        expect(lines.map(l => l.boostedCandyUnits)).toEqual([890, 891, 1719, 0]);
+        expect(lines.slice(0, 3).every(l => l.candyDemandMet)).toBe(true);
+        expect(lines[3]).toMatchObject({ level: 31, expInLevel: 346, totalCandyUnitsUsed: 43 });
+        expect(option.report.surplus?.after).toBe(0);
+        expect(option.report.candyUsed.after).toBe(5200);
+        expect(option.report.shardsRemaining.after - option.report.shardsRemaining.before).toBe(977_672);
+      }
+    }, 15_000);
+
+    it("同じLvで通常アメ1個分だけEXPを譲り、余りをなくす。目標Lvのまま適用し、再実行でさらに伸ばせる", async () => {
+      const store = build({
+        boostKind: "mini", boostLimit: 16, shards: 36184, species: [[1, 29], [147, 123]],
+        universal: { s: 4, m: 1, l: 0 },
+        rows: [{ boxId: "b", pokedexId: 1, src: 35, dst: 36, boost: 2 }, { boxId: "d", pokedexId: 147, src: 46, dst: 48, boost: 6 }],
+      });
+      const run = input(store, 16, { untilRaised: true });
+      const out = await raiseLevels(run);
+      if (out.kind !== "raised") throw new Error(out.kind);
+      expect(out.options.map(o => o.savings)).toEqual([["candy"], ["shards"]]);
+      const id = store.rows.value[1]!.id;
+      for (const o of out.options) {
+        expect(o.report.surplus).toEqual({ before: 1, after: 0 });
+        expect(lineOf(o.result, id)).toMatchObject({ level: 47, expInLevel: 1478 });
+        expect(o.rows.map(r => r.boostOrExpAdjustment)).toEqual([1, 0]);
+        expect(o.rows.map(r => r.dstLevel)).toEqual([36, 48]);
+        expect(o.rows.every(r => r.candyTarget === undefined)).toBe(true);
+        expect(store.applyFineTuneDraft({ expectedBase: store.rows.value, rows: o.rows, speciesCandy: {}, label: "最適化" })).toBe(true);
+        const result = solveOf(store, store.rows.value);
+        expect(result.pokemonResults.map(p => p.reachableLine)).toEqual(o.result.pokemonResults.map(p => p.reachableLine));
+      }
+      const again = firstOf(await raiseLevels(input(store, 16)));
+      expect(lineOf(again.result, id)).toMatchObject({ level: 47, expInLevel: 1503 });
+      expect(again.report.surplus).toEqual({ before: 0, after: 2 });
+    });
+
+    it("最大7個の8割を切り上げて6個節約する。再実行では残る1個を節約する", async () => {
+      const store = build({
+        boostLimit: 27, shards: 199593, species: [[25, 195], [7, 190]], universal: { s: 3, m: 1, l: 0 },
+        rows: [{ boxId: "p", pokedexId: 25, src: 58, dst: 60, boost: 6 }, { boxId: "s", pokedexId: 7, src: 50, dst: 53, boost: 3 }],
+      });
+      const first = firstOf(await raiseLevels(input(store, 27)));
+      expect(first.report.candyUsed).toEqual({ before: 397, after: 391 });
+      expect(first.report.surplus).toEqual({ before: 2, after: 0 });
+      const again = firstOf(await raiseLevels(input(store, 27, { rows: first.rows, initialResult: first.result })));
+      expect(again.report.candyUsed.after).toBe(390);
+      expect(again.report.surplus!.after).toBe(2);
+    });
+
+    it("余りを減らすためにアメ節約で35個を超えない。かけら節約では余り0を選べる", async () => {
+      const store = build({
+        boostLimit: 16, shards: 4029, species: [[147, 34], [1, 0]], universal: { s: 3, m: 3, l: 0 },
+        rows: [{ boxId: "d", pokedexId: 147, src: 26, dst: 27, boost: 0 }, { boxId: "b", pokedexId: 1, src: 12, dst: 13, boost: 4 }],
+      });
+      const out = await raiseLevels(input(store, 16));
+      if (out.kind !== "raised") throw new Error(out.kind);
+      expect(out.options.map(o => [o.report.candyUsed.after, o.report.surplus!.after])).toEqual([[35, 2], [37, 0]]);
+      expect(out.options[1]!.report.shardsRemaining.after).toBe(328);
+    });
+
+    it("全員達成後、余りを減らしてもアメ消費が同じならアメ節約なしと示す", async () => {
+      const store = build({
+        boostKind: "mini", boostLimit: 20, shards: 4288, species: [[4, 28], [133, 21]], universal: { s: 4, m: 2, l: 1 },
+        rows: [{ boxId: "h", pokedexId: 4, src: 16, dst: 18, boost: 2 }, { boxId: "e", pokedexId: 133, src: 14, dst: 17, boost: 2 }],
+      });
+      const option = firstOf(await raiseLevels(input(store, 20)));
+      expect(option.report.candyUsed).toEqual({ before: 54, after: 54 });
+      expect(option.report.surplus).toEqual({ before: 1, after: 0 });
+      expect(option.report.unchangedResource).toBe("candy");
+    });
+
+    it("最初の未達行より下でも、使い切れない18個を目標超過の2個とかけら不足の16個に分ける", async () => {
+      const store = build({
+        boostLimit: 16, shards: 28158, species: [[1, 97], [7, 0]], universal: { s: 1, m: 3, l: 1 },
+        rows: [{ boxId: "b", pokedexId: 1, src: 45, dst: 48, boost: 8 }, { boxId: "s", pokedexId: 7, src: 7, dst: 10, boost: 3 }],
+      });
+      const out = await raiseLevels(input(store, 16));
+      if (out.kind !== "raised") throw new Error(out.kind);
+      for (const option of out.options) {
+        const lines = option.result.pokemonResults.map(p => p.reachableLine);
+        expect(lines[0]!.candyDemandMet).toBe(false);
+        expect(lines.map(l => l.surplusCandyValue)).toEqual([0, 18]);
+        expect(option.report.surplus).toEqual({ before: 0, after: 2 });
+        expect(option.report.carryover).toEqual({ before: 0, after: 16 });
+      }
+    });
+
+    it("上の未達行が伸びなくても到達点と余りを守り、下の行のEXPを伸ばす", async () => {
+      const store = build({
+        boostKind: "mini", boostLimit: 9, shards: 16448, species: [[25, 60], [1, 5]], universal: { s: 3, m: 1, l: 1 },
+        rows: [{ boxId: "p", pokedexId: 25, src: 43, dst: 45, boost: 1 }, { boxId: "b", pokedexId: 1, src: 14, dst: 16, boost: 4 }],
+      });
+      const option = firstOf(await raiseLevels(input(store, 9)));
+      expect(option.report.surplus).toEqual({ before: 0, after: 0 });
+      expect(option.result.pokemonResults.map(p => [p.reachableLine.level, p.reachableLine.expInLevel]))
+        .toEqual([[44, 787], [14, 200]]);
+    });
+
+    it("アメ個数指定行の要求は固定し、上の行でアメブ枠を空けて目標を達成する", async () => {
+      const store = build({
+        boostLimit: 10, shards: 100000, species: [[25, 100], [4, 10]],
+        rows: [{ boxId: "p", pokedexId: 25, dst: 11, boost: 10 }, { boxId: "h", pokedexId: 4, dst: 20, boost: 10 }],
+      });
+      const id = store.rows.value[1]!.id;
+      store.onRowCandyTarget(id, "10");
+      expect(lineOf(solveOf(store, store.rows.value), id)).toMatchObject({ candyDemandMet: true, effectiveTargetReached: false });
+      expect(check(store).kind).toBe("possible");
+      const option = firstOf(await raiseLevels(input(store, 10)));
+      expect(option.rows[1]).toBe(store.rows.value[1]);
+      expect(lineOf(option.result, id)).toMatchObject({ candyDemandMet: true, effectiveTargetReached: true });
+    });
+
+    it("上位で枠を空けて固定行の実使用数を増やす。要求数は維持する", async () => {
+      const store = build({
+        boostLimit: 10, shards: 100000, species: [[25, 100], [4, 10]],
+        rows: [{ boxId: "p", pokedexId: 25, dst: 11, boost: 10 }, { boxId: "h", pokedexId: 4, dst: 20, boost: 10 }],
+      });
+      const fixed = store.rows.value[1]!;
+      const best = firstOf(await raiseLevels(input(store, 10, { boostLocks: { [fixed.id]: true } })));
+      expect(best.rows[1]).toBe(fixed);
+      expect(lineOf(best.result, fixed.id)).toMatchObject({ level: 12, expInLevel: 79, boostedCandyUnits: 10 });
+    });
+  });
+
   describe("余り最小のゲート（S69）", () => {
     /** ピカチュウの余りを 3 にして、各行余り0〜2を破らせる */
     const breakGate = (result: LevelPlannerResult, { ids }: FakeContext): LevelPlannerResult => ({
@@ -467,7 +1057,7 @@ describe("raiseLevels: 本物のストアとソルバー", () => {
     });
 
     it("今が各行余り0〜2を満たしていれば、到達が伸びても余り3以上の行が出る結果は採らず、直しても採れなければ unchanged。EXP最大は採る", async () => {
-      const surplusFirst = repairWorld({ times: 99, shape: breakGate }, "surplusFirst");
+      const surplusFirst = repairWorld({ times: Infinity, shape: breakGate }, "surplusFirst");
       for (const id of surplusFirst.ids) expect(lineOf(surplusFirst.before, id).surplusCandyValue).toBeLessThanOrEqual(2);
       expect((await raiseLevels(surplusFirst.run)).kind).toBe("unchanged");
       const legacy = repairWorld({ times: 99, shape: breakGate }, "legacyImproved");
@@ -480,20 +1070,20 @@ describe("raiseLevels: 本物のストアとソルバー", () => {
       const w = repairWorld({ times: 1, shape: breakGate }, "surplusFirst");
       const out = firstOf(await raiseLevels(w.run));
       // 1回目は余りで採れず、直して2回目で採れた（入力が違う = 足した1がアメブの配り方を変えた）
-      expect(w.keys).toHaveLength(2);
+      expect(w.keys.length).toBeGreaterThanOrEqual(2);
       expect(w.keys[0]).not.toBe(w.keys[1]);
       expect(compareResults(out.result, w.before, w.store.rows.value)).toBeGreaterThan(0);
       expect(lineOf(out.result, w.ids[0]!).surplusCandyValue).toBeLessThanOrEqual(2);
     });
 
-    it("今が各行余り0〜2を満たしていなければ、余りの大きい結果も採る（ソルバーがバランスへ切り替えた結果など）", async () => {
+    it("現在が範囲外でも上位と境界の余りを2個以内に戻す", async () => {
       const store = build(SHARED_UNIVERSAL);
       store.setItemCompareMode("surplusFirst");
       const [p, h] = store.rows.value.map((r) => r.id) as [string, string];
       const before = solveOf(store, store.rows.value);
       expect(lineOf(before, p).surplusCandyValue).toBeGreaterThan(2);
       const out = firstOf(await raiseLevels(input(store, 3000, { initialResult: before, savings: ["candy"] })));
-      expect(lineOf(out.result, h).candyDemandMet).toBe(true);
+      for (const id of [p, h]) expect(lineOf(out.result, id).surplusCandyValue).toBeLessThanOrEqual(2);
     });
 
     /**
@@ -501,7 +1091,7 @@ describe("raiseLevels: 本物のストアとソルバー", () => {
      * アメブを両方0にすると、ソルバーは余り0〜2では誰も届かないのでバランスへ切り替え、2匹とも届くが余りが3以上になる。
      * その結果は余りゲートで捨てる（S69）。バランスでは押す前から2匹とも届いている
      */
-    it("到達が伸びる結果を余りゲートで捨てて伸びなければ、unchanged に surplusGated を付ける（配分方針を変えると伸ばせることがある）", async () => {
+    it("両方0の案を除外した後も、範囲内の別の配分を探す", async () => {
       const store = build({
         boostLimit: 11,
         shards: 17705,
@@ -516,10 +1106,11 @@ describe("raiseLevels: 本物のストアとソルバー", () => {
       expect(lineOf(before, d).candyDemandMet).toBe(false);
       expect(lineOf(before, b).surplusCandyValue).toBeLessThanOrEqual(2);
       const out = await raiseLevels(input(store, 11, { initialResult: before }));
-      expect(out).toMatchObject({ kind: "unchanged", surplusGated: true });
+      const candidate = firstOf(out);
+      for (const id of [b, d]) expect(lineOf(candidate.result, id).surplusCandyValue).toBeLessThanOrEqual(2);
       // バランスでは押す前から2匹とも届いている
       store.setItemCompareMode("surplusGateFirst");
-      expect(await raiseLevels(input(store, 11))).toEqual({ kind: "allReached" });
+      expect(await raiseLevels(input(store, 11))).toMatchObject({ kind: "raised", options: [{ savings: ["candy"] }, { savings: ["shards"] }] });
     });
   });
 
@@ -607,15 +1198,60 @@ describe("raiseLevels: 本物のストアとソルバー", () => {
     expect(reachedIds(out.result).length).toBeGreaterThan(reachedIds(before).length);
   });
 
-  it("全員が届いていれば allReached、アメブなしのスロットは unavailable。どちらも1回しか解かない", async () => {
+  it("全員達成後も両方の節約案を出し、現状と同じ配分は解き直さない。アメブなしは unavailable", async () => {
     const all = build({ boostLimit: 3000, shards: 100_000_000, species: [[25, 99_999]], rows: [{ boxId: "a", pokedexId: 25, dst: 30 }] });
     const allInput = input(all, 3000);
-    expect(await raiseLevels(allInput)).toEqual({ kind: "allReached" });
-    expect(allInput.solves()).toBe(1);
+    const out = await raiseLevels(allInput);
+    if (out.kind !== "raised") throw new Error(out.kind);
+    expect(out.options.map(o => o.savings)).toEqual([["candy"], ["shards"]]);
+    expect(out.options[0]!.rows).toBe(allInput.rows);
+    const shards = out.options[1]!.report.shardsRemaining;
+    expect(shards.after).toBeGreaterThan(shards.before);
+    expect(allInput.solves()).toBeLessThanOrEqual(all.evaluateRows(all.rows.value).byId.get(allInput.rows[0]!.id)!.fullBoost + 1);
+    const locked = input(all, 3000, { boostLocks: { [allInput.rows[0]!.id]: true } });
+    const fixed = await raiseLevels(locked);
+    if (fixed.kind !== "raised") throw new Error(fixed.kind);
+    expect(fixed.options.map(o => o.report.rows)).toEqual([[], []]);
+    expect(locked.solves()).toBe(1);
     const none = build({ boostKind: "none", boostLimit: 0, shards: 100, species: [], rows: [{ boxId: "a", pokedexId: 25, dst: 30 }] });
     const noneInput = input(none, 0);
     expect(await raiseLevels(noneInput)).toEqual({ kind: "unavailable" });
     expect(noneInput.solves()).toBe(0);
+  });
+
+  it.each(["surplusGateFirst", "legacyImproved"] as const)("%s で全員達成後にかけら節約だけ時間切れなら、アメ節約は完了扱いのまま", async mode => {
+    const store = build({
+      boostLimit: 3000, shards: 100_000_000, species: [[25, 99_999]],
+      rows: [{ boxId: "pikachu", pokedexId: 25, dst: 40, boost: 100 }],
+    });
+    store.setItemCompareMode(mode);
+    let clock = 0;
+    const run = input(store, 3000, {
+      initialResult: solveOf(store, store.rows.value),
+      now: () => clock, timeBudgetMs: 100,
+      solve: async plan => {
+        const result = solveLevelPlan(plan);
+        clock = 101;
+        return result;
+      },
+    });
+    const out = await raiseLevels(run);
+    if (out.kind !== "raised") throw new Error(out.kind);
+    const [candy, shards] = out.options;
+    expect(candy!.report.candyUsed.after).toBeLessThan(candy!.report.candyUsed.before);
+    expect(candy!.report.timedOut).toBeFalsy();
+    expect(shards!.report.timedOut).toBe(true);
+    expect(shards!.rows).toBe(run.rows);
+  });
+
+  it("全員達成後の中間の配分からは、目標を維持してアメとかけらをそれぞれ減らせる", async () => {
+    const store = build({ boostLimit: 3000, shards: 100_000_000, species: [[25, 99_999]], rows: [{ boxId: "pikachu", pokedexId: 25, dst: 40, boost: 100 }] });
+    const out = await raiseLevels(input(store, 3000, { untilRaised: true }));
+    if (out.kind !== "raised") throw new Error(out.kind);
+    const [candy, shards] = out.options;
+    expect(candy!.report.candyUsed.after).toBeLessThan(candy!.report.candyUsed.before);
+    expect(shards!.report.shardsRemaining.after).toBeGreaterThan(shards!.report.shardsRemaining.before);
+    for (const o of out.options) expect(o.result.pokemonResults.every(p => p.reachableLine.effectiveTargetReached)).toBe(true);
   });
 
   it("モデルでも伸びなければ unchanged（アメもかけらも無い）。解いたのは今の結果だけ", async () => {
@@ -628,6 +1264,7 @@ describe("raiseLevels: 本物のストアとソルバー", () => {
   it("アメが足りず、上の行に種族アメの余りが無いときは、アメブを付け替えても合計が変わらないので、モデルで伸びないと分かり、解かずに unchanged（candy）を返す", async () => {
     // p は種族アメをちょうど使い切って届き、アメブ枠も p が使い切る。e はアメ（種族アメ・万能アメ）が足りない
     const store = build({ boostLimit: 3000, shards: 100_000_000, species: [[25, 99_999], [133, 50]], rows: [{ boxId: "p", pokedexId: 25, dst: 30 }, { boxId: "e", pokedexId: 133, dst: 40 }] });
+    store.setItemCompareMode("surplusGateFirst");
     const [p, e] = store.rows.value.map((r) => r.id) as [string, string];
     const first = store.evaluateRows(store.rows.value).byId.get(p)!;
     store.updateSpeciesCandy(25, first.candyNeed);
@@ -657,6 +1294,7 @@ describe("raiseLevels: 本物のストアとソルバー", () => {
         { boxId: "h", pokedexId: 4, dst: 50, boost: 0 },
       ],
     });
+    store.setItemCompareMode("surplusGateFirst");
     const [, e, h] = store.rows.value.map((r) => r.id) as [string, string, string];
     store.onRowCandyTarget(e, "200");
     const rows = store.rows.value;
@@ -682,6 +1320,7 @@ describe("raiseLevels: 本物のストアとソルバー", () => {
         { boxId: "e", pokedexId: 133, dst: 50, boost: 200 },
       ],
     });
+    store.setItemCompareMode("surplusGateFirst");
     const [, e] = store.rows.value.map((r) => r.id) as [string, string];
     store.onRowCandyTarget(e, "200");
     const rows = store.rows.value;
@@ -723,7 +1362,7 @@ describe("raiseLevels: 本物のストアとソルバー", () => {
     const locked = input(store, 3000, { initialResult: before, boostLocks: { [e]: true } });
     expect(check(store, { [e]: true }, before)).toEqual({ kind: "possible" });
     expect(await raiseLevels(locked)).toEqual({ kind: "unchanged", limitingFactor: "candy" });
-    expect(locked.solves()).toBe(0);
+    expect(locked.solves()).toBeLessThanOrEqual(evaluated.byId.get(p)!.fullBoost);
   });
 
   describe("アメ在庫の睡眠目標の行（S75）", () => {
@@ -796,6 +1435,7 @@ describe("raiseLevels: 本物のストアとソルバー", () => {
         universal: { s: 0, m: 0, l: 50 },
         rows: [{ boxId: "u", pokedexId: 25, dst: 30 }, { boxId: "c", pokedexId: 25, dst: 40 }, { boxId: "d", pokedexId: 4, dst: 30, boost: 0 }],
       });
+      store.setItemCompareMode("surplusGateFirst");
       const [u, c, d] = store.rows.value.map((r) => r.id) as [string, string, string];
       store.setRowSleepTarget(c, "stock");
       const rows = store.rows.value;
@@ -812,16 +1452,16 @@ describe("raiseLevels: 本物のストアとソルバー", () => {
         return boost === undefined || boost === evaluated.byId.get(row.id)!.effectiveBoost ? row : store.withExplicitBoost(row, boost, { preserveTargetForExplicitBoost: true });
       });
       expect(stockRowOf(store, planned, c).candy).toBeLessThan(stockRowOf(store, rows, c).candy);
-      // 全体のLvを伸ばすは、上のピカチュウを動かさないことにして求め直し、ほかに伸ばせないので解かずに終える
+      // 最適化は、上のピカチュウを動かさないことにして求め直し、ほかに伸ばせないので解かずに終える
       const run = input(store, 3000, { initialResult: before });
       expect((await raiseLevels(run)).kind).toBe("unchanged");
       expect(run.solves()).toBe(0);
     });
   });
 
-  it("checkRaise: 解かず・モデルも使わずに、全員届いていれば allReached、アメブなしは unavailable、動かす行が無ければ unchanged、あれば possible", () => {
+  it("checkRaise: 解かず・モデルも使わずに、全員届いていても possible、アメブなしは unavailable、動かす行が無ければ unchanged、あれば possible", () => {
     const all = build({ boostLimit: 3000, shards: 100_000_000, species: [[25, 99_999]], rows: [{ boxId: "a", pokedexId: 25, dst: 30 }] });
-    expect(check(all)).toEqual({ kind: "allReached" });
+    expect(check(all)).toEqual({ kind: "possible" });
     const none = build({ boostKind: "none", boostLimit: 0, shards: 100, species: [], rows: [{ boxId: "a", pokedexId: 25, dst: 30 }] });
     expect(check(none, undefined, { pokemonResults: [] } as unknown as LevelPlannerResult)).toEqual({ kind: "unavailable" });
     // アメブ枠が足りず、届いている上の行から枠を空けられる
@@ -836,7 +1476,7 @@ describe("raiseLevels: 本物のストアとソルバー", () => {
     expect(check(nothing, allLocked)).toEqual({ kind: "unchanged", limitingFactor: "candy" });
   });
 
-  it("途中で止めると cancelled。時間の上限を超えたら、その節約するものは伸びなかったとして unchanged", async () => {
+  it("途中で止めると cancelled。時間の上限を超えたら現状と時間切れを表示する", async () => {
     const store = build(SLOT_SHARED);
     expect(await raiseLevels(input(store, 450, { isCancelled: () => false, savings: ["candy"] }))).toMatchObject({ kind: "raised" });
     // 最初に解いた直後は止めない。その次（描画へ譲ったあと・モデルを求めたあと・解いたあと）で止める
@@ -848,7 +1488,9 @@ describe("raiseLevels: 本物のストアとソルバー", () => {
     // 最初に解いた直後から時間切れ: 候補を解かずに終わる
     let clock = 0;
     const timed = input(store, 450, { now: () => (clock += 10_000), timeBudgetMs: 1 });
-    expect((await raiseLevels(timed)).kind).toBe("unchanged");
+    const partial = firstOf(await raiseLevels(timed));
+    expect(partial.report.timedOut).toBe(true);
+    expect(partial.rows).toBe(timed.rows);
     expect(timed.solves()).toBe(1);
   });
 });

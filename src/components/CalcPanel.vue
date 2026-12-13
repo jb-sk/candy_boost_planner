@@ -163,7 +163,7 @@
 
     <!-- FLIP が書く margin-bottom は並びに影響しないので、古い端末の gap の補正に付け直させない -->
     <div ref="calcFollowingRef" class="calcFollowing" data-testid="calc-following" data-flex-gap-ignore-style>
-    <div class="calcActions" data-testid="calc-actions">
+    <div class="calcActions" :class="{ 'calcActions--withOptimize': canFineTune && calc.boostKind.value !== 'none' }" data-testid="calc-actions">
       <button class="btn btn--primary calcActions__settings" data-testid="settings-open-button-desktop" data-onboarding="settings" type="button" @click="$emit('open-settings')" :title="t('common.settings')">
         {{ t("common.settingsShort") }}
       </button>
@@ -177,13 +177,17 @@
              アメブなしの種別でも出す（目標Lv・並べ替えは動かせる） -->
         <button
           v-if="canFineTune"
-          class="btn btn--soft"
+          class="btn btn--soft calcActions__fineTune"
           data-testid="fine-tune-open-button"
           type="button"
           @click="$emit('open-fine-tune')"
           :title="t('calc.fineTune.openTitle')"
         >
-          {{ t("calc.fineTune.open") }}
+          <span>{{ t("calc.fineTune.open") }}</span>
+          <template v-if="calc.boostKind.value !== 'none'">
+            <svg aria-hidden="true" viewBox="0 0 16 16" width="14" height="14"><path :d="SPARKLE_PATH" fill="currentColor"/></svg>
+            <span>{{ t("calc.fineTune.raise") }}</span>
+          </template>
         </button>
         <!-- 並べ替え・上位削除のあと「最初から考え直す」ための入口。
              アメブなしの種別では配るものが無いので出さない。 -->
@@ -644,9 +648,20 @@
                     <span v-if="idx < (rowItemUsageMaps.reachable.get(r.id) ?? []).length - 1">, </span>
                   </template>
                 </span>
-              </span>{{ ' ' }}<span class="calcRow__res" data-testid="result-reachable-surplus" v-if="rowP(r) && getSurplusValue(r, 'reachable') > 0">
+              </span>{{ ' ' }}<span class="calcRow__res" data-testid="result-reachable-surplus" v-if="getSurplusValue(r, 'reachable') > 0">
                 <span class="calcRow__k">{{ t("calc.candy.surplus") }}</span>
                 <span class="calcRow__num">{{ getSurplusValue(r, 'reachable') }}</span>
+              </span>{{ ' ' }}<span class="calcRow__res" data-testid="result-reachable-carryover" v-if="rowP(r)?.shardCarryover">
+                <span class="calcRow__k">{{ t("calc.candy.carryover") }}</span>
+                <span class="calcRow__num">{{ rowP(r)?.shardCarryover }}</span>
+                <button
+                  type="button"
+                  class="hintIcon"
+                  style="margin-left: 4px; position: relative; top: -1px;"
+                  :aria-label="t('calc.candy.carryoverHintLabel')"
+                  :aria-expanded="hintState.visible && hintState.kind === 'carryover' && hintState.rowId === r.id"
+                  @click.stop.prevent="showHint($event, r, 'carryover')"
+                >?</button>
               </span>
               <!-- 不足量（到達Lvの前に表示）。中身は rowShortage() が組み立てる。
                    「目標まで」行へ複製しないこと（RowShortageView の説明を参照） -->
@@ -849,6 +864,7 @@
         <p v-if="hintAllSleepNote" class="hintPopover__warn" data-testid="calc-hint-all-sleep-note"><span class="hintPopover__warnMark">⚠️</span><span>{{ hintAllSleepNote }}</span></p>
         <p v-if="hintRestCapacityNote" class="hintPopover__warn" data-testid="calc-hint-sleep-team-note"><span class="hintPopover__warnMark">⚠️</span><span>{{ hintRestCapacityNote }}</span></p>
         <p v-if="hintNapTicketHalfNote" class="hintPopover__note" data-testid="calc-hint-nap-ticket-half-note">{{ hintNapTicketHalfNote }}</p>
+        <p v-if="hintState.kind === 'carryover'" class="hintPopover__note" role="status">{{ t('calc.candy.carryoverHint') }}</p>
         <template v-if="hintState.kind === 'candyTarget'"
           ><p class="hintPopover__note">{{ t('calc.row.candyTargetHintNote') }}</p>
           <div class="hintPopover__field" data-testid="candy-target-min-boost-tool">
@@ -976,6 +992,7 @@ import LevelPicker from "./LevelPicker.vue";
 import { vKeypad } from "../composables/useNumericKeypad";
 import { useDismissOnScroll } from "../composables/useDismissOnScroll";
 import { useSummaryFlip } from "../composables/useSummaryFlip";
+import { SPARKLE_PATH } from "../utils/fineTuneView";
 import { placeNearAnchor } from "../utils/anchoredPlacement";
 import NatureSelect from "./NatureSelect.vue";
 import SleepTargetSelect from "./SleepTargetSelect.vue";
@@ -1001,7 +1018,7 @@ import { calcExp } from "../domain/pokesleep/exp";
 import { SLEEP_TARGET_HOURS_OPTIONS } from "../persistence/calc";
 import { normalizeSleepHoursInput } from "../domain/box/sleep-milestones";
 import type { BoostEvent } from "../domain/types";
-import { fmtNumOrDash, isSameDisplayedLine, lineSurplus } from "../utils/resultRowDisplay";
+import { candyRemainder, fmtNumOrDash, isSameDisplayedLine, lineSurplus } from "../utils/resultRowDisplay";
 import { sleepExpEventFlowers } from "../domain/pokesleep/_generated/sleep-exp-events";
 import BonusDetails from "./BonusDetails.vue";
 import { buildBonusPanelView, type BonusPanelView } from "../utils/bonusPanelView";
@@ -1629,7 +1646,7 @@ function buildItemUsageList(
 function getSurplusValue(r: CalcRowView, mode: ItemDangerMode): number {
   const p = rowP(r);
   if (!p) return 0;
-  return lineSurplus(mode === 'target' ? p.targetLine : p.reachableLine);
+  return mode === 'target' ? lineSurplus(p.targetLine) : candyRemainder(p).surplus;
 }
 
 /** 行ごとのアイテム内訳（1 computed にまとめ、行あたり rowP は1回だけ） */
@@ -1876,10 +1893,11 @@ function boostCandyHintWarnings(r: CalcRowView): BoostCandyHintWarnings {
 
 /** アメブを減らすと得なときのおすすめの文言（境界の行だけ。ソルバーが求めた `boostAdvice`） */
 function boostAdviceWarnings(r: CalcRowView): Pick<BoostCandyHintWarnings, 'adviceSurplus' | 'adviceReach'> {
-  const advice = rowP(r)?.boostAdvice;
+  const result = rowP(r);
+  const advice = result?.boostAdvice;
   return {
     adviceSurplus: advice?.surplus
-      ? t('calc.row.boostAdviceSurplusHint', {
+      ? t(result?.shardCarryover ? 'calc.row.boostAdviceUnusedHint' : 'calc.row.boostAdviceSurplusHint', {
         count: calc.fmtNum(advice.surplus.boostCandy),
         before: calc.fmtNum(advice.surplus.surplusBefore),
         after: calc.fmtNum(advice.surplus.surplusAfter),
@@ -1927,7 +1945,7 @@ const boostCandyHintRedRowIds = computed(() => new Set(
 
 // ヒントアイコン用
 // ヒントポップオーバーの状態
-type HintKind = 'boostCandy' | 'candyTarget' | 'restCapacity' | 'napTicketHalf';
+type HintKind = 'boostCandy' | 'candyTarget' | 'restCapacity' | 'napTicketHalf' | 'carryover';
 
 /**
  * ヒントの状態は**どの行のどのヒントか**と位置だけを持つ。
@@ -2008,9 +2026,9 @@ const hintBoostCandyWarnings = computed<BoostCandyHintWarnings>(() => {
  * 開かないため、あちらの `note` も読めない。残る経路がこのヒントだけ。
  */
 const hintAllSleepNote = computed(() => {
-  // 定員超過・チケット半減のヒントはアメの話を一切載せない。
+  // 入力欄が無効な理由は、アメブ・アメ個数指定のヒントだけに載せる。
   const kind = hintState.value.kind;
-  const row = kind === 'restCapacity' || kind === 'napTicketHalf' ? null : hintRow.value;
+  const row = kind === 'boostCandy' || kind === 'candyTarget' ? hintRow.value : null;
   if (!row) return undefined;
   if (row.ui.noCandyHintKey !== null) return t(row.ui.noCandyHintKey);
   // 「アメ在庫＋睡眠」でもアメブは使えるので、無効なのは個数指定だけ。

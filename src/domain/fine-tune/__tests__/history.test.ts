@@ -118,7 +118,7 @@ describe("下書きの履歴（§9.1、§10.1）", () => {
     expect(s.redo(80)).toBe(false);
   });
 
-  it("全体のLvを伸ばす（raise）は、何行を変えても1件で戻る", () => {
+  it("最適化（raise）は、何行を変えても1件で戻る", () => {
     const s = session();
     s.op({ kind: "move", rowId: "c", toIndex: 0 }, 0);
     const raised = s.state.rows.map((row) => ({ ...row, boostOrExpAdjustment: 7 }));

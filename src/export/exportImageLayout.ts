@@ -10,6 +10,7 @@ import type {
   ExportImageModel,
   ExportModelRow,
   ExportPieSlice,
+  ExportStatCard,
 } from "./exportImageModel";
 import {
   EXPORT_NATURE_MARK_WIDTH,
@@ -41,13 +42,7 @@ export const WARNING_H = 30;
 
 export const CARD_H = 74;
 export const CARD_GAP = 10;
-export const CARDS_MARGIN_BELOW = 32;
-
-export const BAR_BLOCK_H = 38;
-export const BAR_HEAD_H = 20;
-export const BAR_TRACK_H = 14;
-export const BAR_GAP = 14;
-export const BARS_MARGIN_BELOW = 32;
+export const CARDS_MARGIN_BELOW = 22;
 
 export const SECTION_GAP = 22;
 
@@ -95,8 +90,6 @@ export type ExportFonts = {
   warning: string;
   cardLabel: string;
   cardValue: string;
-  barLabel: string;
-  barCap: string;
   tableHead: string;
   cellName: string;
   cellNature: string;
@@ -138,8 +131,6 @@ export function buildFonts(style: ExportImageStyle): ExportFonts {
     warning: fontString(weight.strong, 17, body),
     cardLabel: fontString(weight.strong, 13, body),
     cardValue: fontString(weight.emphasis, 29, head),
-    barLabel: fontString(weight.regular, 15, body),
-    barCap: fontString(weight.regular, 15, body),
     tableHead: fontString(weight.strong, 15, body),
     cellName: fontString(weight.strong, 17, body),
     cellNature: fontString(weight.regular, 12, body),
@@ -155,12 +146,17 @@ export function buildFonts(style: ExportImageStyle): ExportFonts {
   };
 }
 
+export function levelColumnWidth(rows: readonly { sleepTargetLevel?: number | string }[]): number {
+  return rows.some(row => row.sleepTargetLevel !== undefined) ? 140 : 96;
+}
+
+export const SLEEP_MARK = "zzZ";
+
 export type SleepLevelLineLayout = {
   levelFont: string;
   sleepMarkFont: string;
-  candyWidth: number;
-  sleepMarkWidth: number;
-  sleepLevelWidth: number;
+  markX: number;
+  sleepLevelX: number;
   totalWidth: number;
 };
 
@@ -177,28 +173,25 @@ export function fitSleepLevelLine(
   sleepMarkFont: string,
   measure: MeasureText,
 ): SleepLevelLineLayout {
-  const sleepMark = "zzZ";
   const gapBeforeMark = 7;
   const gapBeforeLevel = 4;
   const fixedGapWidth = gapBeforeMark + gapBeforeLevel;
   const baseTextWidth = measure(candyLevels, levelFont)
-    + measure(sleepMark, sleepMarkFont)
+    + measure(SLEEP_MARK, sleepMarkFont)
     + measure(sleepLevel, levelFont);
   const scale = baseTextWidth > 0
     ? Math.min(1, Math.max(0, maxWidth - fixedGapWidth) / baseTextWidth)
     : 1;
   const fittedLevelFont = scaleFont(levelFont, scale);
   const fittedSleepMarkFont = scaleFont(sleepMarkFont, scale);
-  const candyWidth = measure(candyLevels, fittedLevelFont);
-  const sleepMarkWidth = measure(sleepMark, fittedSleepMarkFont);
-  const sleepLevelWidth = measure(sleepLevel, fittedLevelFont);
+  const markX = measure(candyLevels, fittedLevelFont) + gapBeforeMark;
+  const sleepLevelX = markX + measure(SLEEP_MARK, fittedSleepMarkFont) + gapBeforeLevel;
   return {
     levelFont: fittedLevelFont,
     sleepMarkFont: fittedSleepMarkFont,
-    candyWidth,
-    sleepMarkWidth,
-    sleepLevelWidth,
-    totalWidth: candyWidth + fixedGapWidth + sleepMarkWidth + sleepLevelWidth,
+    markX,
+    sleepLevelX,
+    totalWidth: sleepLevelX + measure(sleepLevel, fittedLevelFont),
   };
 }
 
@@ -207,7 +200,7 @@ export type MeasureText = (text: string, font: string) => number;
 /** 列幅の fr 比。model.columns（mode により 6/4 列）からそのまま列を作る。 */
 const COLUMN_FR: Record<ExportColumn["key"], number> = {
   name: 2.25,
-  lv: 1.5,
+  lv: 0, // Lv は固定幅。残りを他の列で分ける。
   boost: 1,
   normal: 1,
   total: 1,
@@ -268,7 +261,6 @@ export type ExportLayoutCard = {
   top: number;
 };
 
-export type ExportLayoutBar = { top: number };
 
 export type ExportLegendDetailPart = { label: string; value: string };
 
@@ -318,8 +310,6 @@ export type ExportImageLayout = {
     warningTop?: number;
     cardsTop: number;
     cards: ExportLayoutCard[];
-    barsTop: number;
-    bars: ExportLayoutBar[];
   };
 
   table: {
@@ -373,14 +363,15 @@ export function layoutColumns(
   contentWidth: number,
   font: string,
   measure: MeasureText,
+  lvWidth: number,
 ): ExportLayoutColumn[] {
   const n = columns.length;
-  const available = contentWidth - COL_GAP * (n - 1);
+  const available = contentWidth - lvWidth - COL_GAP * (n - 1);
   const sumFr = columns.reduce((s, c) => s + COLUMN_FR[c.key], 0);
   const result: ExportLayoutColumn[] = [];
   let x = contentX;
   for (const c of columns) {
-    const width = (COLUMN_FR[c.key] / sumFr) * available;
+    const width = c.key === "lv" ? lvWidth : (COLUMN_FR[c.key] / sumFr) * available;
     const labelWidth = width - CELL_PAD * 2;
     result.push({
       key: c.key,
@@ -394,24 +385,27 @@ export function layoutColumns(
   return result;
 }
 
+/** 1列に並べる場合、3枚なら等幅。2枚・4枚では桁数の多いかけらを広く取る。 */
+export function cardWeight(key: ExportStatCard["key"], count: number): number {
+  return key === "shards" && count !== 3 ? 1.3 : 1;
+}
+
 function layoutCards(
-  count: number,
-  keys: Array<"boost" | "unused" | "normal" | "shards">,
+  cards: ExportStatCard[],
   contentX: number,
   contentWidth: number,
   top: number,
 ): ExportLayoutCard[] {
-  const available = contentWidth - CARD_GAP * (count - 1);
-  const weights = keys.map((k) => (k === "shards" ? 1.3 : 1));
+  const available = contentWidth - CARD_GAP * (cards.length - 1);
+  const weights = cards.map(card => cardWeight(card.key, cards.length));
   const sum = weights.reduce((s, w) => s + w, 0);
-  const cards: ExportLayoutCard[] = [];
   let x = contentX;
-  for (let i = 0; i < count; i++) {
-    const width = (weights[i] / sum) * available;
-    cards.push({ x, width, top });
+  return weights.map(weight => {
+    const width = (weight / sum) * available;
+    const rect = { x, width, top };
     x += width + CARD_GAP;
-  }
-  return cards;
+    return rect;
+  });
 }
 
 function computeRowMeta(
@@ -475,6 +469,7 @@ export function computeExportImageLayout(
     contentWidth,
     fonts.tableHead,
     measure,
+    levelColumnWidth(model.rows),
   );
   const nameCol = columns.find((c) => c.key === "name")!;
   const rows = computeRowMeta(model.rows, nameCol.width, fonts, measure);
@@ -489,21 +484,11 @@ export function computeExportImageLayout(
     warningTop = y;
     y += WARNING_H;
   }
+  // カード上辺からはみ出すステッカーの分だけ空ける。
+  if (model.statCards.some(card => card.sticker)) y += 14;
   const cardsTop = y;
-  const cards = layoutCards(
-    model.statCards.length,
-    model.statCards.map((c) => c.key),
-    contentX,
-    contentWidth,
-    cardsTop,
-  );
+  const cards = layoutCards(model.statCards, contentX, contentWidth, cardsTop);
   y += CARD_H + CARDS_MARGIN_BELOW;
-  const barsTop = y;
-  const bars: ExportLayoutBar[] = model.bars.map((_, i) => ({
-    top: barsTop + i * (BAR_BLOCK_H + BAR_GAP),
-  }));
-  y += model.bars.length * BAR_BLOCK_H + Math.max(0, model.bars.length - 1) * BAR_GAP;
-  y += BARS_MARGIN_BELOW;
 
   // ── list (table) section ──
   const listTitleTop = y;
@@ -597,7 +582,7 @@ export function computeExportImageLayout(
     contentWidth,
     fonts,
     headerHeight: HEADER_H,
-    resources: { titleTop: resourcesTitleTop, warningTop, cardsTop, cards, barsTop, bars },
+    resources: { titleTop: resourcesTitleTop, warningTop, cardsTop, cards },
     table: {
       titleTop: listTitleTop,
       headTop: tableHeadTop,

@@ -1,37 +1,32 @@
-/* Modern: HelpOverlay — mobile-first, simple flat design */
-
-/* タブの見た目は Modal.css の .modalTabs / .modalTab（設定モーダルと共通） */
-
-/* 中身は画面いっぱいに広げず、上限（1000px）を決めて中央へ置く（本体の 1400px グリッドと同じ考え方）。
-   広い画面で1行が伸び続けると、説明文も表も読みづらくなる。
-   **左右の余白で寄せる**（中身に `max-width` を持たせない）── ヘッダの区切り線は画面の端まで通したい。
-   CSS の max() と padding-inline は古い端末（Chrome 79・87、iOS 14.5 未満）で効かないので使わない。
-   余白が 16px を超える幅（1000px + 16px × 2 = 1032px 以上）だけ、中身が 1000px になる余白にする。
-   1400px 以上はモーダルが 890px に収まる（components.css）ので 16px のまま（max() の結果と同じ） */
+/* 長い行を読みやすくするため、広い画面では本文幅を制限する。 */
 .help-overlay .modal__header,
 .help-overlay .modal__body {
   padding-left: 16px;
   padding-right: 16px;
 }
 
-@media (min-width: 1032px) and (max-width: 1399px) {
+@media (min-width: 792px) and (max-width: 1399px) {
   .help-overlay .modal__header,
   .help-overlay .modal__body {
-    padding-left: calc((100% - 1000px) / 2);
-    padding-right: calc((100% - 1000px) / 2);
+    padding-left: calc((100% - 760px) / 2);
+    padding-right: calc((100% - 760px) / 2);
   }
 }
 
 /* ===== Section groups ===== */
 .help-overlay .section {
-  margin-bottom: 32px;
+  margin-bottom: 28px;
+  line-height: 1.7;
+  overflow-wrap: break-word;
 }
 
 .help-overlay .section:last-child {
   margin-bottom: 0;
 }
 
-.help-overlay .section h3 {
+.help-overlay .section h3,
+.help-overlay .section summary {
+  font-weight: 700;
   font-family: var(--font-heading);
   font-size: 16px;
   margin: 0 0 12px;
@@ -39,75 +34,41 @@
   border-bottom: 2px solid rgba(var(--accent-rgb), 0.2);
 }
 
+.help-overlay .section p,
 .help-overlay .section ul {
-  margin: 0;
-  padding-left: 1.5em;
+  margin: 8px 0 0;
 }
 
-.help-overlay .section li {
-  margin-bottom: 8px;
+.help-overlay .section ul {
+  padding-left: 1.4em;
+}
+
+.help-overlay .section li + li {
+  margin-top: 6px;
+}
+
+.help-overlay .section h4 {
+  margin: 16px 0 0;
+  font-size: inherit;
+}
+
+.help-overlay .section h4 + p {
+  margin-top: 2px;
 }
 
 .help-overlay strong,
-.help-overlay .helpDl dt {
-  color: var(--accent);
-  /* 1行にまとめて書かない（`underline 2px`）。古い Safari は線の種類以外を受け付けず、下線ごと消える */
-  text-decoration: underline;
-  text-decoration-thickness: 2px;
-  -webkit-text-decoration-color: rgba(var(--accent-rgb), 0.5);
-  text-decoration-color: rgba(var(--accent-rgb), 0.5);
-  text-underline-offset: 2px;
+.help-overlay .section h4,
+.help-overlay .section summary {
+  color: var(--accent-strong);
 }
 
-/* ===== Definition list (stacked: label → body) ===== */
-.help-overlay .helpDl {
-  margin: 0 0 0 8px;
-}
-
-.help-overlay .helpDl dt {
-  font-weight: 700;
-  margin-top: 10px;
-}
-
-.help-overlay .helpDl dt:first-child {
-  margin-top: 0;
-}
-
-.help-overlay .helpDl dd {
-  margin: 2px 0 0 0;
-}
-
-/* ===== 表形式（ラベル列 → 本文列）。モバイル幅では縦積みのままにする ===== */
-@media (min-width: 680px) {
-  .help-overlay .helpDl--table {
-    display: grid;
-    grid-template-columns: auto 1fr;
-    gap: 6px 0;
-  }
-
-  .help-overlay .helpDl--table dt {
-    white-space: nowrap;
-    margin-top: 0;
-    padding-right: 12px;
-  }
-
-  .help-overlay .helpDl--table dd {
-    margin: 0;
-  }
-
-  .help-overlay .helpDl--table dt,
-  .help-overlay .helpDl--table dd {
-    padding-bottom: 6px;
-    border-bottom: 1px solid rgba(var(--ink-rgb), 0.08);
-  }
-
-  .help-overlay .section--purpose .helpDl dd {
-    margin-left: 1em;
-  }
+.help-overlay .section summary {
+  cursor: pointer;
+  padding-top: 6px;
 }
 
 /* ===== Credits ===== */
-.help-overlay .credits__list {
+.help-overlay .section .credits__list {
   list-style: none;
   padding: 0;
   margin: 12px 0 0;
@@ -135,26 +96,8 @@
   color: var(--muted);
 }
 
-/* ===== Item priority note ===== */
-.help-overlay .itemPriority__note {
-  font-size: 13px;
-  color: var(--muted);
-}
-
-/* ===== Section body text indent ===== */
-.help-overlay .section__desc {
-  margin-left: 8px;
-}
-
-/* 本文より一段弱い注記。dl のあとに補足を置くときに使う。 */
-.help-overlay .section__note {
-  margin-left: 8px;
-  font-size: 13px;
-  color: var(--muted);
-}
-
 /* ===== Formula cards ===== */
-.help-overlay .formula__list {
+.help-overlay .section .formula__list {
   list-style: none;
   padding: 0;
   margin: 12px 0 0;

@@ -129,6 +129,8 @@ test.describe('07-level-planner-inventory', () => {
     const lvWrap = page.getByTestId('listRow').first().locator('.exportList__lvWrap');
     await expect(lvWrap.locator('.exportList__sleepMark')).toHaveText('zzZ');
     await expect(lvWrap.locator('.exportList__lvVal').last()).toHaveText(String(level));
+    await page.setViewportSize({ width: 375, height: 800 });
+    await expect(page.getByTestId('listRow').first().locator('.exportList__lvInline .exportList__sleepMark')).toBeVisible();
   });
 
   test('レベルピッカーは律速要因を文字で示す（かけら律速）', async ({ page }) => {

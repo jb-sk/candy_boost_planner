@@ -4,7 +4,7 @@
  *
  * カバー範囲:
  *   - 表の欄を押して調整バーで動かす（アメブ）・目標Lvの欄からその場で Lvピッカーを開いて動かす → 適用 → 計算機の元に戻す1回で戻る
- *   - 「全体のLvを伸ばす」（全員のアメブをまとめて動かす）と、伸ばせないときに押せない見た目になること、並べ替え、アメブなしのスロット
+ *   - 「最適化」（全員のアメブをまとめて動かす）と、全員達成後の節約、並べ替え、アメブなしのスロット
  *   - 目標Lvに届く最小限のアメブ個数: アメが足りない行も入れられ、警告の色と要るアメの数が出ること（計算機と同じ）
  *   - アメの数を変えた行（個数指定）でもアメブを動かせること（計算機と同じ）
  *   - 名前をつかんで並べ替えること（PC はマウスで押したまま動かす、スマホは長押し）と、設定欄から計算機の設定を開くこと
@@ -15,6 +15,7 @@
  *   - スマホ幅で行が1行に収まり、調整バーを開いても全員が見えること、目標Lvの Lvピッカーが画面内に開くこと（chromium-mobile で走る）
  */
 import { test, expect, devices, type Page } from '@playwright/test';
+import { ThemePickerPage } from './pages/ThemePickerPage';
 import { BoxPanelPage } from './pages/BoxPanelPage';
 import { CalcPanelPage } from './pages/CalcPanelPage';
 import { FineTuneModalPage } from './pages/FineTuneModalPage';
@@ -50,7 +51,7 @@ const ALL_REACHED: Scenario = {
 };
 
 /**
- * 全体のLvを伸ばす用。かけらが足りず、ヒトカゲが届かない。フシギダネはアメの在庫が少なく届かない。
+ * 最適化用。かけらが足りず、ヒトカゲが届かない。フシギダネはアメの在庫が少なく届かない。
  * アメの余っている上の行（ピカチュウ・イーブイ）のアメブを減らすと、浮いたかけらでヒトカゲが届く。
  */
 const GIVE_AND_RECEIVE: Scenario = {
@@ -158,6 +159,77 @@ async function expectEditorHeightConstant(fineTune: FineTuneModalPage): Promise<
 
 test.describe('12-fine-tune（PC）', () => {
   test.skip(({ isMobile }) => isMobile, 'スマホ幅の検査は別の describe');
+
+  test('入口: 320px幅から日英ともに計算機の4ボタンが1行に収まる', async ({ page }) => {
+    const { fineTune } = await setupScenario(page, ALL_REACHED);
+    const themes = await new ThemePickerPage(page).themeIds();
+    await page.setViewportSize({ width: 320, height: 680 });
+    for (const theme of themes) {
+      await page.evaluate(id => localStorage.setItem('candy-boost-planner:design', id), theme);
+      for (const lang of ['ja', 'en']) {
+        await page.evaluate(l => localStorage.setItem('candy-boost-planner:lang', l), lang);
+        await page.reload();
+        const tab = page.getByTestId('mobile-nav-calc');
+        if (await tab.isVisible()) await tab.click();
+        await expect(fineTune.openButton).toHaveAccessibleName(lang === 'ja' ? 'シンプル 最適化' : 'Simple Optimize');
+        await expect(fineTune.openButton.locator('svg')).toBeVisible();
+        await page.evaluate(() => document.fonts.ready);
+        for (const width of [320, 360, 375, 379, 380, 390, 412, 430, 480, 520, 560, 600]) {
+          await page.setViewportSize({ width, height: 680 });
+          const buttons = await page.getByTestId('calc-actions').locator('button').evaluateAll(elements =>
+            elements.map(el => {
+              const { left, right, top, height } = el.getBoundingClientRect();
+              return { left, right, center: top + height / 2, fits: el.scrollWidth <= el.clientWidth };
+            }),
+          );
+          expect(buttons).toHaveLength(4);
+          let edge = 0;
+          for (const button of buttons) {
+            expect(Math.abs(button.center - buttons[0]!.center), theme + lang + width).toBeLessThan(1);
+            expect(button.fits).toBe(true);
+            expect(button.left).toBeGreaterThanOrEqual(edge);
+            expect(button.right).toBeLessThanOrEqual(width);
+            edge = button.right;
+          }
+        }
+      }
+    }
+  });
+
+  test('最適化は開いた直後も、入力確定と同時でも1回のクリックで結果を表示する', async ({ page }) => {
+    const { fineTune } = await setupScenario(page, ALL_REACHED);
+    await fineTune.open();
+    await fineTune.raiseButton.click();
+    await expect(fineTune.raiseReport).toBeVisible();
+    await fineTune.raiseReportCancel.click();
+    await fineTune.setting('shards').fill('3200000');
+    await fineTune.raiseButton.click();
+    await expect(fineTune.raiseReport).toBeVisible();
+    await fineTune.raiseReportCancel.click();
+    await fineTune.select(fineTune.rowByName('ピカチュウ'), 'boost');
+    await fineTune.editorInput.fill('2');
+    await fineTune.raiseButton.click();
+    await expect(fineTune.raiseReport).toBeVisible();
+  });
+
+  test('既定のアメブ目標Lvを繰り返し変更しても最初の最適化で結果を表示する', async ({ page }) => {
+    const { fineTune } = await setupScenario(page, ALL_REACHED);
+    await fineTune.open();
+    const field = fineTune.levelField('defaultBoostLevel');
+    const picker = field.getByTestId('level-picker-popover');
+    for (const wait of [false, true]) {
+      await field.getByTestId('level-picker-chevron').click();
+      await picker.locator('.levelChip', { hasText: /^\s*25\s*$/ }).click();
+      await picker.getByTestId('level-picker-increment').click();
+      await picker.locator('input[type="range"]').fill(wait ? '35' : '22');
+      if (wait) await fineTune.waitForSettled();
+      await fineTune.raiseButton.click();
+      await expect(fineTune.raiseReport).toBeVisible();
+      await expect(picker).toBeHidden();
+      await fineTune.raiseReportCancel.click();
+      await expect(fineTune.levelInput('defaultBoostLevel')).toHaveValue(wait ? '35' : '22');
+    }
+  });
 
   test('アメブ: 欄を押して刻みで動かすとプレビューの到達点が変わり、適用で計算機が変わり、計算機の元に戻す1回で戻る', async ({ page }) => {
     const { calc, fineTune } = await setupScenario(page, BOOST_LIMITED);
@@ -346,8 +418,7 @@ test.describe('12-fine-tune（PC）', () => {
     // 睡眠の詳細（睡眠到達Lv）と足りないもの（かけら・アメ）が出る行もそろえる
     await calc.chooseSleepTarget(calc.getRow(3), { base: 'napIsland', stock: true, ticket: true });
     await calc.waitForPlannerResult();
-    // 入口の名前は「シンプル」
-    await expect(fineTune.openButton).toHaveText('シンプル');
+    await expect(fineTune.openButton).toHaveAccessibleName('シンプル 最適化');
     await fineTune.open();
     await fineTune.waitForSettled();
     // 選んだ行は薄い下地だけで、左の色の帯は付けない
@@ -363,7 +434,7 @@ test.describe('12-fine-tune（PC）', () => {
     await expectEditorHeightConstant(fineTune);
   });
 
-  test('全体のLvを伸ばす: 万能アメの残りが変われば、小窓の残りの段に S・M・L の前 → 後を出す（行ごとには出さない）', async ({ page }) => {
+  test('最適化: 万能アメの残りが変われば、小窓の残りの段に S・M・L の前 → 後を出す（行ごとには出さない）', async ({ page }) => {
     // ヒトカゲ1匹。種族アメ 300 個と万能アメ L 30 個で、かけらが足りず届かない。アメブを減らすとかけらが浮き、万能アメを多く使って届く。
     // 計算機はアメブを余りの都合で減らさないので、今の配り方はアメブ802個・L6個（余り98）で余りゲートを破っている。
     // そのため余り最小でも、届く配り方（余り47）を採る（S69 は今がゲートを守っているときだけ効く）
@@ -387,7 +458,7 @@ test.describe('12-fine-tune（PC）', () => {
     await expect(fineTune.raiseReport.getByRole('columnheader')).toHaveText(['ポケモン', '到達Lv', 'あとEXP', 'アメブ', 'アメ合計', 'かけら']);
   });
 
-  test('全体のLvを伸ばす: 小窓のキャンセルで押す前の下書きへ戻って閉じ、やり直すでまた入る', async ({ page }) => {
+  test('最適化: 小窓のキャンセルで押す前の下書きへ戻って閉じ、やり直すでまた入る', async ({ page }) => {
     const { fineTune } = await setupScenario(page, GIVE_AND_RECEIVE);
     await fineTune.open();
     await fineTune.waitForSettled();
@@ -412,7 +483,43 @@ test.describe('12-fine-tune（PC）', () => {
     expect(await boosts()).toEqual(boostsAfter);
   });
 
-  test('全体のLvを伸ばす: 1回押すと全員のアメブがまとまって変わり、届く行が増え、元に戻す1回で戻り、適用で計算機へ移る', async ({ page }) => {
+  test('最適化: 枠外クリック・Escape・キャンセルで押す前に戻り、再実行で同じ行が並ぶ', async ({ page }) => {
+    const { fineTune } = await setupScenario(page, BOOST_LIMITED);
+    await fineTune.open();
+    await fineTune.waitForSettled();
+    const before = await fineTune.summaryShards.innerText();
+    await fineTune.raise();
+    await expect(fineTune.raiseReport).toBeVisible();
+    const rows = await fineTune.raiseReportRows.allTextContents();
+    expect(rows.length).toBeGreaterThan(1);
+    const cancel = (await fineTune.raiseReportCancel.boundingBox())!;
+    const card = (await fineTune.raiseReport.boundingBox())!;
+    const x = cancel.x + cancel.width / 2;
+    const outside = card.y + card.height + 4;
+    // ボタンから背景へ離すと、ブラウザは共通の親である背景へ click を送る。
+    await page.mouse.move(x, cancel.y + cancel.height - 1);
+    await page.mouse.down();
+    await page.mouse.move(x, outside);
+    await page.mouse.up();
+    await expect(fineTune.raiseReport).toBeVisible();
+    for (const action of ['outside', 'escape', 'cancel']) {
+      if (action === 'outside') await page.mouse.click(x, outside);
+      else if (action === 'escape') await page.keyboard.press('Escape');
+      else await fineTune.raiseReportCancel.click();
+      await expect(fineTune.raiseReport).toBeHidden();
+      await expect(fineTune.modal).toBeVisible();
+      await expect(fineTune.discardConfirm).toBeHidden();
+      await expect(fineTune.raiseButton).toBeFocused();
+      await expect(fineTune.summaryShards).toHaveText(before);
+      await expect(fineTune.applyButton).toBeDisabled();
+      await fineTune.raise();
+      await expect(fineTune.raiseReportRows).toHaveText(rows);
+    }
+    await fineTune.closeRaiseReport();
+    await expect(fineTune.applyButton).toBeEnabled();
+  });
+
+  test('最適化: 1回押すと全員のアメブがまとまって変わり、届く行が増え、元に戻す1回で戻り、適用で計算機へ移る', async ({ page }) => {
     const { calc, fineTune } = await setupScenario(page, GIVE_AND_RECEIVE);
     const calcBoostsBefore = await Promise.all(GIVE_AND_RECEIVE.rows.map((_, i) => calc.getRowBoostCandyInput(calc.getRow(i)).inputValue()));
     await fineTune.open();
@@ -427,9 +534,9 @@ test.describe('12-fine-tune（PC）', () => {
     const boostsBefore = await boosts();
     // アメ1個あたりのかけら（使うかけら ÷ 使うアメ）
     expect(await fineTune.cellNumber(pikachu, 'shardsPerCandy')).toBeGreaterThan(0);
-    // 届かない行と動かす行があるので、押せる見た目。文言は「LvUp!」とキラキラ
+    // 届かない行と動かす行があるので、押せる見た目。文言は「最適化」とキラキラ
     await expect(fineTune.raiseButton).not.toHaveAttribute('aria-disabled', 'true');
-    await expect(fineTune.raiseButton).toHaveText('LvUp!');
+    await expect(fineTune.raiseButton).toHaveText('最適化');
     await expect(fineTune.raiseButton.locator('svg')).toBeVisible();
 
     const reachLevelBefore = await fineTune.cellNumber(hitokage, 'reach');
@@ -461,7 +568,7 @@ test.describe('12-fine-tune（PC）', () => {
         await expect(reportRow.locator('[data-item="boost"][data-changed="true"]')).toHaveCount(0);
         continue;
       }
-      await expect(fineTune.raiseReportItem(reportRow, 'boost')).toHaveText(`${d > 0 ? '+' : '−'}${Math.abs(d).toLocaleString('ja-JP')}`);
+      await expect(fineTune.raiseReportItem(reportRow, 'boost')).toHaveText(`${d > 0 ? '+' : '-'}${Math.abs(d).toLocaleString('ja-JP')}`);
     }
     const hitokageReport = fineTune.raiseReportRows.filter({ hasText: 'ヒトカゲ' });
     await expect(fineTune.raiseReportItem(hitokageReport, 'level')).toHaveText(`${reachLevelBefore} → 60`);
@@ -479,7 +586,7 @@ test.describe('12-fine-tune（PC）', () => {
     await expect(hitokageReport).toHaveAttribute('data-level', 'up');
     await expect(hitokageReport).toHaveAttribute('data-reach', 'better');
     await expect(hitokageReport).toHaveClass(/fineTuneReport__row--raised/);
-    // 列の見出しは1回だけで、どの行も5つの値を見出しと同じ列に置く（変わらなかった増減は「—」、Lvが変わらない行は到達Lvだけ）。
+    // 変わらなかった増減は空欄にし、読み上げ用の「変わらず」だけ残す。
     // 値の右端は列の見出しの右端とそろう
     const headers = fineTune.raiseReport.getByRole('columnheader');
     await expect(headers).toHaveText(['ポケモン', '到達Lv', 'あとEXP', 'アメブ', 'アメ合計', 'かけら']);
@@ -489,7 +596,11 @@ test.describe('12-fine-tune（PC）', () => {
       await expect(items).toHaveCount(5);
       for (const key of ['boost', 'candy', 'shards'] as const) {
         const item = fineTune.raiseReportItem(row, key);
-        if (await item.getAttribute('data-changed') === 'false') await expect(item).toHaveText('—変わらず');
+        if (await item.getAttribute('data-changed') === 'false') {
+          await expect(item).toHaveText('変わらず');
+        } else {
+          await expect(item.locator('.fineTuneReport__sign')).toHaveText(/^[+-]$/);
+        }
       }
       if (await row.getAttribute('data-level') === 'same') await expect(fineTune.raiseReportItem(row, 'level')).toHaveText(/^\d+$/);
       expect(await items.evaluateAll((els) => els.map((el) => Math.round(el.getBoundingClientRect().right)))).toEqual(headerEdges);
@@ -507,9 +618,8 @@ test.describe('12-fine-tune（PC）', () => {
     }));
     expect(remainingEdges.length).toBeGreaterThanOrEqual(2);
     for (const edges of remainingEdges) expect(edges).toEqual(remainingEdges[0]);
-    // Escape は小窓だけを閉じ（シンプルは閉じない・確認も出さない）、フォーカスを「全体のLvを伸ばす」へ戻す
-    await page.keyboard.press('Escape');
-    await expect(fineTune.raiseReport).toBeHidden();
+    // OK で最適化結果を残し、フォーカスを「最適化」へ戻す
+    await fineTune.closeRaiseReport();
     await expect(fineTune.modal).toBeVisible();
     await expect(fineTune.discardConfirm).toBeHidden();
     await expect(fineTune.raiseButton).toBeFocused();
@@ -535,31 +645,49 @@ test.describe('12-fine-tune（PC）', () => {
     await expect(calc.getRowBoostCandyInput(calc.getRow(changed))).toHaveValue(calcBoostsBefore[changed]!);
   });
 
-  test('全体のLvを伸ばす: 全員届いていれば、そう知らせて下書きを変えない', async ({ page }) => {
+  test('全員達成後も最適化の両タブを選べ、変更なしなら直前の編集や履歴に影響しない', async ({ page }) => {
     const { fineTune } = await setupScenario(page, ALL_REACHED);
     await fineTune.open();
     await fineTune.waitForSettled();
-    // 伸ばす行が無いので押せない見た目。押すと理由だけ出る（ツールチップはスマホで出ないので付けない）
-    await expect(fineTune.raiseButton).toHaveAttribute('aria-disabled', 'true');
-    await expect(fineTune.raiseButton).not.toHaveAttribute('title');
+    await expect(fineTune.raiseButton).toBeEnabled();
     await fineTune.raise();
-    await expect(page.locator('.appToast')).toContainText('全員が目標Lvに届いています');
+    const candy = fineTune.raiseReportTab('candy');
+    const shards = fineTune.raiseReportTab('shards');
+    await expect(shards).toHaveAttribute('aria-selected', 'true');
+    await expect(candy).toHaveAttribute('aria-selected', 'false');
+    await expect(fineTune.raiseReportRows.first()).toBeVisible();
+    await expect(fineTune.raiseReportRemaining('shardsRemaining')).toBeVisible();
+    await candy.click();
+    await expect(candy).toHaveAttribute('aria-selected', 'true');
+    await expect(fineTune.raiseReportRows).toHaveCount(0);
+    await expect(fineTune.raiseReportTitle).toContainText('節約できる配分が見つかりませんでした');
+    await fineTune.raiseReportOk.click();
     await expect(fineTune.applyButton).toBeDisabled();
     await expect(fineTune.undoButton).toBeDisabled();
+
+    await fineTune.setValue(fineTune.rows.first(), 'boost', 100);
+    await fineTune.waitForSettled();
+    await fineTune.raise();
+    await expect(fineTune.raiseReportRemaining('candyUsed')).toBeVisible();
+    await shards.click();
+    await expect(fineTune.raiseReportRemaining('shardsRemaining')).toBeVisible();
+    await fineTune.raiseReportCancel.click();
+    expect(await fineTune.boostValue(fineTune.rows.first())).toBe(100);
+    await expect(fineTune.undoButton).toBeEnabled();
   });
 
-  test('全体のLvを伸ばす: アメが足りず伸ばせないときは理由を出し、ふつうのトーストより長く表示し、どこかを押すとすぐ消える', async ({ page }) => {
+  test('最適化: アメが足りず伸ばせないときは理由を出し、ふつうのトーストより長く表示し、どこかを押すとすぐ消える', async ({ page }) => {
     // フシギダネだけで、種族アメが足りない（万能アメも無い）。アメブを動かしても伸びない
     const { fineTune } = await setupScenario(page, { shards: '12000000', rows: [{ name: 'フシギダネ', dst: 50, candy: '100' }] });
     await fineTune.open();
     await fineTune.waitForSettled();
     // 見込みはモデルで判断しないので、動かす行があれば押せる見た目。押すとモデルで伸びないと分かり（解かない）、
-    // 理由を出して、この下書きのあいだは押せない見た目になる
+    // 理由を出した後ももう一度押せる
     await expect(fineTune.raiseButton).not.toHaveAttribute('aria-disabled', 'true');
     await fineTune.raise();
     const toast = page.locator('.appToast', { hasText: 'アメが足りないため' });
     await expect(toast).toBeVisible();
-    await expect(fineTune.raiseButton).toHaveAttribute('aria-disabled', 'true');
+    await expect(fineTune.raiseButton).toBeEnabled();
     // ふつうのトーストは 2 秒で消える。理由のトーストは 3 秒後も出ている
     await page.waitForTimeout(3000);
     await expect(toast).toBeVisible();
@@ -572,7 +700,7 @@ test.describe('12-fine-tune（PC）', () => {
     await expect(page.locator('.appToast--wrap', { hasText: 'アメが足りないため' })).toBeVisible();
   });
 
-  test('全体のLvを伸ばす: アメ節約・かけら節約で結果が分かれるときは小窓にタブを出し、替えると下書きも替わる。元に戻す1回で押す前へ戻る', async ({ page }) => {
+  test('最適化: アメ節約・かけら節約で結果が分かれるときは小窓にタブを出し、替えると下書きも替わる。元に戻す1回で押す前へ戻る', async ({ page }) => {
     const { fineTune } = await setupScenario(page, SAVING_SPLIT);
     await fineTune.open();
     await fineTune.waitForSettled();
@@ -589,7 +717,7 @@ test.describe('12-fine-tune（PC）', () => {
     const candyTab = fineTune.raiseReportTab('candy');
     const shardsTab = fineTune.raiseReportTab('shards');
     await expect(candyTab).toHaveText('アメ節約');
-    // かけら節約は小窓を出してから裏で求める。求め終えるまでは押せない「計算中」のタブで、違う結果なら押せるタブになる
+    // 余り最小では両タブの候補を一緒に評価する
     await expect(shardsTab).toHaveText('かけら節約', { timeout: 20_000 });
     await expect(shardsTab).not.toHaveAttribute('aria-disabled', 'true');
     // はじめはアメ節約が入っている
@@ -601,10 +729,14 @@ test.describe('12-fine-tune（PC）', () => {
     await expect(candyUsed).toBeVisible();
     const shardsRemainingByCandy = await shardsRemaining.innerText();
     // かけら節約に替えると、イーブイのアメブが少なくなり（アメを多く、かけらを少なく使う）、届いたまま。
-    // 在庫のアメ（120 個）を使い切るので、アメ合計は伸ばす前と同じで、増減の無い段は出ない。かけらの残りはアメ節約より多い
+    // 在庫のアメ（120 個）を使い切るので、アメ合計は伸ばす前と同じで、増減は空欄。かけらの残りはアメ節約より多い
     await shardsTab.click();
     await expect(shardsTab).toHaveAttribute('aria-selected', 'true');
-    await expect(candyUsed).toHaveCount(0);
+    await expect(candyUsed).toBeVisible();
+    await expect(candyUsed.locator('.fineTuneReport__remD')).toBeHidden();
+    await expect(fineTune.raiseReportRemaining('surplus')).toBeVisible();
+    await expect(fineTune.raiseReportRemaining('carryover')).toHaveCount(0);
+    await expect(fineTune.raiseReport.getByText('※かけら不足で使えないアメ')).toHaveCount(0);
     await expect(shardsRemaining).not.toHaveText(shardsRemainingByCandy);
     expect(await fineTune.boostValue(eevee)).toBeLessThan(candyBoost);
     await expect(eevee).toHaveAttribute('data-reached', 'true');
@@ -620,7 +752,7 @@ test.describe('12-fine-tune（PC）', () => {
     expect(await fineTune.boostValue(eevee)).toBe(0);
   });
 
-  test('行の詳細: 「LvUp!でアメブ固定」を入れると表のアメブに錠が出て、全体のLvを伸ばすがそのポケモンのアメブを動かさない。計算機へは書かない', async ({ page }) => {
+  test('行の詳細: 「最適化でアメブ固定」を入れると表のアメブに錠が出て、最適化がそのポケモンのアメブを動かさない。計算機へは書かない', async ({ page }) => {
     const { fineTune } = await setupScenario(page, BOOST_LIMITED);
     await fineTune.open();
     await fineTune.waitForSettled();
@@ -628,13 +760,13 @@ test.describe('12-fine-tune（PC）', () => {
     const hitokage = fineTune.rowByName('ヒトカゲ');
     const boostBefore = await fineTune.boostValue(pikachu);
     await fineTune.select(pikachu, 'row');
-    await expect(fineTune.boostLockSwitch).toHaveText('LvUp!でアメブ固定');
+    await expect(fineTune.boostLockSwitch).toHaveText('最適化でアメブ固定');
     await expect(fineTune.boostLockSwitch).toHaveAttribute('aria-checked', 'false');
     await expect(fineTune.boostLockMark(pikachu)).toHaveCount(0);
     await fineTune.boostLockSwitch.click();
     await expect(fineTune.boostLockSwitch).toHaveAttribute('aria-checked', 'true');
     await expect(fineTune.boostLockMark(pikachu)).toBeVisible();
-    await expect(fineTune.cell(pikachu, 'boost')).toHaveAttribute('aria-label', /LvUp!で固定$/);
+    await expect(fineTune.cell(pikachu, 'boost')).toHaveAttribute('aria-label', /最適化で固定$/);
     // 開いている間だけの印なので、計算機へ書くものは無い（OK は押せないまま。計算し直さない）
     await expect(fineTune.applyButton).toBeDisabled();
     await expect(fineTune.calculating).toHaveCount(0);
@@ -656,11 +788,67 @@ test.describe('12-fine-tune（PC）', () => {
     await fineTune.closeRaiseReport();
     expect(await fineTune.boostValue(pikachu)).toBeLessThan(boostBefore);
 
-    // 個数指定の行は LvUp! が元から動かさないので、スイッチを出さない
+    // 個数指定の行は 最適化 が元から動かさないので、スイッチを出さない
     await fineTune.adjust(hitokage, 'candy', -10);
     await fineTune.select(hitokage, 'row');
     await expect(fineTune.boostLockSwitch).toHaveCount(0);
   });
+
+  test('累計睡眠時間の編集がプレビューと適用後の個体に反映される', async ({ page }) => {
+    const { fineTune } = await setupScenario(page, ALL_REACHED);
+    await fineTune.open();
+    const row = fineTune.rowByName('ヒトカゲ');
+    await fineTune.chooseSleep(row, 'h1000');
+    await fineTune.waitForSettled();
+    const reach = await fineTune.cellNumber(row, 'reach');
+    const hours = page.getByTestId('fine-tune-editor-sleep-hours');
+    await expect(hours).toHaveValue('0');
+    await hours.fill('1000');
+    await hours.blur();
+    await fineTune.waitForSettled();
+    expect(await fineTune.cellNumber(row, 'reach')).toBeGreaterThan(reach);
+    await fineTune.undoButton.click();
+    await expect(hours).toHaveValue('0');
+    await fineTune.redoButton.click();
+    await expect(hours).toHaveValue('1000');
+    await fineTune.apply();
+    await fineTune.open();
+    await fineTune.select(row, 'sleep');
+    await expect(hours).toHaveValue('1000');
+  });
+
+  for (const locale of ['ja', 'en']) {
+    test(`最適化ボタン・アメブ固定・睡眠の操作が狭い画面に収まる（${locale}）`, async ({ page }) => {
+      const { fineTune } = await setupScenario(page, ALL_REACHED);
+      if (locale === 'en') {
+        await page.evaluate(() => localStorage.setItem('candy-boost-planner:lang', 'en'));
+        await page.reload();
+      }
+      await fineTune.open();
+      await page.setViewportSize({ width: 320, height: 760 });
+      await expect(fineTune.raiseButton).toHaveAccessibleName(locale === 'en' ? 'Optimize' : '最適化');
+      await fineTune.select(fineTune.rows.first(), 'row');
+      await expect(fineTune.boostLockSwitch).toHaveText(locale === 'en' ? 'Lock Boost in Optimize' : '最適化でアメブ固定');
+      for (const control of [fineTune.raiseButton, fineTune.boostLockSwitch]) {
+        expect(await control.evaluate(el => el.scrollWidth <= el.clientWidth && el.scrollHeight <= el.clientHeight)).toBe(true);
+      }
+      await fineTune.select(fineTune.rows.first(), 'sleep');
+      const hours = page.getByTestId('fine-tune-editor-sleep-hours');
+      await expect(hours).toHaveAccessibleName(locale === 'en' ? /Total Sleep Hours/ : /累計睡眠時間/);
+      for (const width of [320, 360, 375, 390]) {
+        await page.setViewportSize({ width, height: 760 });
+        const fits = await hours.evaluate(input => {
+          const field = input.parentElement!;
+          const label = field.querySelector('span')!;
+          const checks = field.previousElementSibling!;
+          return label.scrollWidth <= label.clientWidth && input.clientWidth >= 52
+            && checks.getBoundingClientRect().right <= field.getBoundingClientRect().left
+            && field.getBoundingClientRect().right <= window.innerWidth;
+        });
+        expect(fits, String(width)).toBe(true);
+      }
+    });
+  }
 
   test('睡眠: 目標の右隣の睡眠の列に睡眠目標が出て、調整バーで 200h〜2000h・睡眠・おひるね島とアメ在庫・チケットを選べ、適用で計算機へ移る', async ({ page }) => {
     const { calc, fineTune } = await setupScenario(page, ALL_REACHED);
@@ -983,6 +1171,33 @@ test.describe('12-fine-tune（PC）', () => {
     await expect(calc.getRowSpeciesCandyInput(calc.getRow(1))).toHaveValue('100');
   });
 
+  test('ニックネームを右から左に範囲選択して背景で離しても閉じない', async ({ page }) => {
+    const { fineTune } = await setupScenario(page, ALL_REACHED);
+    await fineTune.open();
+    await fineTune.select(fineTune.rowByName('イーブイ'), 'row');
+    await fineTune.typeNickname('ブイちゃん');
+    await fineTune.apply();
+
+    await fineTune.open();
+    await fineTune.select(fineTune.rowByName('ブイちゃん'), 'row');
+    const input = fineTune.nicknameInput;
+    await expect(input).toHaveValue('ブイちゃん');
+    const box = (await input.boundingBox())!;
+    const y = box.y + box.height / 2;
+    await page.mouse.move(box.x + box.width - 8, y);
+    await page.mouse.down();
+    await page.mouse.move(5, y, { steps: 12 });
+    await page.mouse.up();
+    await expect(fineTune.modal).toBeVisible();
+    await expect(fineTune.discardConfirm).toBeHidden();
+    await expect(input).toBeFocused();
+    expect(await input.evaluate((el: HTMLInputElement) => el.value.slice(el.selectionStart!, el.selectionEnd!))).toBe('ブイちゃん');
+
+    // 同じ場所を直接クリックしたときは閉じる。
+    await page.mouse.click(5, y);
+    await expect(fineTune.overlay).toHaveCount(0);
+  });
+
   test('行の詳細: ニックネームを変えると表の名前が変わり、空にすると種族名。適用で計算機とボックスの名前が変わり、計算機の元に戻す1回で戻る', async ({ page }) => {
     const { calc, fineTune } = await setupScenario(page, ALL_REACHED);
     const box = new BoxPanelPage(page);
@@ -1192,16 +1407,18 @@ test.describe('12-fine-tune（PC）', () => {
     await expectCalcOrder(calc, ['イーブイ', 'ヒトカゲ', 'ピカチュウ']);
   });
 
-  test('アメブなしのスロット: アメブの列と「全体のLvを伸ばす」が無く、目標Lvを動かせる', async ({ page }) => {
+  test('アメブなしのスロット: アメブの列と「最適化」が無く、目標Lvを動かせる', async ({ page }) => {
     const { calc, fineTune } = await setupScenario(page, {
       ...ALL_REACHED,
       boostKind: 'none',
       shards: '12000000',
     });
+    await expect(fineTune.openButton).toHaveText('シンプル');
+    await expect(fineTune.openButton.locator('svg')).toHaveCount(0);
     await fineTune.open();
     await fineTune.waitForSettled();
 
-    // アメブの列・サマリーの残り枠・全体のLvを伸ばすが無い
+    // アメブの列・サマリーの残り枠・最適化が無い
     await expect(page.getByTestId('fine-tune-row-boost')).toHaveCount(0);
     await expect(fineTune.summaryBoost).toHaveCount(0);
     await expect(fineTune.raiseButton).toHaveCount(0);
@@ -1305,10 +1522,24 @@ test.describe('12-fine-tune（PC）', () => {
     await expect(fineTune.levelInput('defaultBoostLevel')).toHaveAttribute('placeholder', '目標Lvと同じ');
     await expect(fineTune.resetEditButton).toBeDisabled();
 
-    // 既定のアメブ目標Lv: 自動の行をすぐ新しい既定で配り直す
+    // 手入力も再割当の対象。元に戻すと、手入力の個数も復元する
+    await fineTune.setValue(pikachu, 'boost', 1);
+    await fineTune.cell(pikachu, 'boost').click();
     await fineTune.typeLevel('defaultBoostLevel', 20);
     await fineTune.waitForSettled();
-    expect(await fineTune.boostValue(pikachu)).toBeLessThan(boost);
+    const reassigned = await fineTune.boostValue(pikachu);
+    expect(reassigned).toBeGreaterThan(1);
+    await fineTune.undoButton.click();
+    await fineTune.waitForSettled();
+    expect(await fineTune.boostValue(pikachu)).toBe(1);
+    await fineTune.undoButton.click();
+    await fineTune.waitForSettled();
+
+    // 自動の行でも同じ配分になる
+    await fineTune.typeLevel('defaultBoostLevel', 20);
+    await fineTune.waitForSettled();
+    expect(await fineTune.boostValue(pikachu)).toBe(reassigned);
+    expect(reassigned).toBeLessThan(boost);
     // 空欄で確定すると「目標Lvと同じ」へ戻り、アメブも戻る
     await fineTune.typeLevel('defaultBoostLevel', '');
     await fineTune.waitForSettled();
@@ -1542,7 +1773,7 @@ test.describe('12-fine-tune（スマホ幅）', () => {
     await fineTune.expectIdle();
     expect((await fineTune.editorIdle.boundingBox())!.y + 44).toBeLessThanOrEqual(viewport.height);
     await expectCompactRows();
-    // 全体のLvを伸ばしてから、アメブの調整バーを開いた状態（一覧が縮む）でも崩れない
+    // 最適化してから、アメブの調整バーを開いた状態（一覧が縮む）でも崩れない
     await fineTune.raise();
     // 伸ばしたときの小窓は横幅いっぱいで（モバイル幅）、画面の中に収まり、OK で閉じる
     const reportBox = (await fineTune.raiseReport.boundingBox())!;
@@ -1563,8 +1794,18 @@ test.describe('12-fine-tune（スマホ幅）', () => {
     // いちばん長い値（あとEXP は1Lvぶんの最大 7,161、かけらは7桁）を入れても、390px・375px・360px・320px の列に入る。
     // 表示を確かめるためだけに文字を差し替える（閉じると作り直される）
     await fineTune.raiseReport.evaluate((root) => {
-      const longest: Record<string, string> = { level: '61 → 64', expLeft: '7,161 → 1,234', boost: '−3,500', candy: '+1,234', shards: '−3,456,789' };
-      for (const el of root.querySelectorAll<HTMLElement>('[data-testid="fine-tune-raise-report-item"]')) el.textContent = longest[el.dataset.item!]!;
+      const longest: Record<string, string> = { level: '61 → 64', expLeft: '7,161 → 1,234', boost: '-3,500', candy: '+1,234', shards: '-3,456,789' };
+      for (const el of root.querySelectorAll<HTMLElement>('[data-testid="fine-tune-raise-report-item"]')) {
+        const text = longest[el.dataset.item!]!;
+        if (/^[+-]/.test(text)) {
+          const sign = document.createElement('span');
+          sign.className = 'fineTuneReport__sign';
+          sign.textContent = text[0]!;
+          el.replaceChildren(sign, text.slice(1));
+        } else {
+          el.textContent = text;
+        }
+      }
     });
     for (const width of [viewport.width, 375, 360, 320]) {
       await page.setViewportSize({ width, height: viewport.height });
@@ -1606,7 +1847,7 @@ test.describe('12-fine-tune（スマホ幅）', () => {
     await expect(first.getByTestId('fine-tune-row-handle')).toBeHidden();
     await expect(page.getByTestId('fine-tune-head-reorder-icon')).toBeVisible();
 
-    // フッターの操作が画面内に収まり、1段に並ぶ。「LvUp!」のキラキラはどの幅でも出し、文字は欄からはみ出さない
+    // フッターの操作が画面内に収まり、1段に並ぶ。「最適化」のキラキラはどの幅でも出し、文字は欄からはみ出さない
     async function expectFooterInOneRow(width: number): Promise<void> {
       const footerTops: number[] = [];
       for (const button of [fineTune.applyButton, fineTune.cancelButton, fineTune.raiseButton, fineTune.undoButton, fineTune.redoButton]) {
@@ -1624,9 +1865,18 @@ test.describe('12-fine-tune（スマホ幅）', () => {
     // 320px（初代 iPhone SE）でも同じ
     await page.setViewportSize({ width: 320, height: viewport.height });
     await expectFooterInOneRow(320);
+    await fineTune.select(first, 'sleep');
+    const hours = page.getByTestId('fine-tune-editor-sleep-hours');
+    await hours.tap();
+    await expect(page.getByTestId('numeric-keypad')).toContainText('累計睡眠時間');
+    for (const key of ['1', '2', '3', '4', '5']) await page.getByTestId(`numeric-keypad-key-${key}`).tap();
+    await page.getByTestId('numeric-keypad-confirm').tap();
+    await expect(hours).toHaveValue('12345');
+    await fineTune.undoButton.tap();
+    await expect(hours).toHaveValue('0');
     await page.setViewportSize(viewport);
 
-    // 行の詳細の2段目: 「LvUp!でアメブ固定」と「計算機から削除」が重ならずに画面内に並び、名前は2行で切れない（320px でも）
+    // 行の詳細の2段目: 「最適化でアメブ固定」と「計算機から削除」が重ならずに画面内に並び、名前は2行で切れない（320px でも）
     await fineTune.select(fineTune.rowByName('ピカチュウ'), 'row');
     async function expectLockFits(width: number): Promise<void> {
       const lock = (await fineTune.boostLockSwitch.boundingBox())!;

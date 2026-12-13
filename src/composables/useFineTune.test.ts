@@ -6,8 +6,9 @@ import { cancelPersist } from "../persistence/deferredPersist";
 import { calcSleepLandingLevel } from "../domain/level-planner/sleepReachLevel";
 import { solveLevelPlan } from "../domain/level-planner/core/solveLevelPlan";
 import { dreamShardsPerCandy } from "../domain/pokesleep/tables";
+import { getPokemonExpType, getPokemonType } from "../domain/pokesleep/pokemon-names";
 import type { LevelPlannerInput, LevelPlannerResult } from "../domain/level-planner/types";
-import { raiseLevels, type RaiseOption } from "../domain/fine-tune/raise";
+import { RAISE_TIME_BUDGET_MS, raiseLevels, type RaiseOption } from "../domain/fine-tune/raise";
 import type { PlannerRunner } from "../workers/plannerRunner";
 import type { CalcRow, CalcStore } from "./useCalcStore";
 import { useCandyStore } from "./useCandyStore";
@@ -118,7 +119,7 @@ describe("useFineTune（設計書 §10.4）", () => {
     const { calc, counts } = spied(store);
     const scope = effectScope();
     let solves = 0;
-    // 「全体のLvを伸ばす」はプレビューの実行役を使わず、その場で本物のソルバーで解く
+    // 「最適化」はプレビューの実行役を使わず、その場で本物のソルバーで解く
     const solvePlan = async (input: LevelPlannerInput) => {
       solves += 1;
       return solve(input);
@@ -349,7 +350,7 @@ describe("useFineTune（設計書 §10.4）", () => {
     }
   });
 
-  it("全体のLvを伸ばす: 上の行のアメブを動かして届かない行が届き、1件の履歴で入り、解いた結果がそのまま最新の結果になる", async () => {
+  it("最適化: 上の行のアメブを動かして届かない行が届き、1件の履歴で入り、解いた結果がそのまま最新の結果になる", async () => {
     // a（ピカチュウ）は種族アメが足りず万能アメで届く。アメブ 0 だと万能アメを使い切り、b（イーブイ）が届かない
     const store = createCalcStore({ locale: ref("ja"), t });
     store.setSlotBoostKind("full");
@@ -396,6 +397,7 @@ describe("useFineTune（設計書 §10.4）", () => {
    */
   async function makeSavingSplitStore() {
     const store = createCalcStore({ locale: ref("ja"), t });
+    store.setItemCompareMode("surplusGateFirst");
     store.setSlotBoostKind("full");
     store.onTotalShardsInput("100000000");
     store.onBoostCandyRemainingInput("3000");
@@ -412,7 +414,7 @@ describe("useFineTune（設計書 §10.4）", () => {
     return { store, p, e };
   }
 
-  it("全体のLvを伸ばす: はじめはアメ節約だけを求めて入れ、かけら節約は後から求める。結果が違えば両方になり、別の通りに替えても元に戻すは1件のまま", async () => {
+  it("最適化: はじめはアメ節約だけを求めて入れ、かけら節約は後から求める。結果が違えば両方になり、別の通りに替えても元に戻すは1件のまま", async () => {
     const { store } = await makeSavingSplitStore();
     const { fineTune, runs } = open(store);
     const out = await fineTune.raiseAll();
@@ -445,7 +447,25 @@ describe("useFineTune（設計書 §10.4）", () => {
     expect(fineTune.history.canUndo.value).toBe(false);
   });
 
-  it("全体のLvを伸ばす: アメ節約で伸びなければ続けてかけら節約を求め、伸びればそれを入れる（後から求めるものは無い）", async () => {
+  it("最適化: 後から求めるかけら節約が時間切れなら先に出した案を保ち、途中結果と示す", async () => {
+    const { store } = await makeSavingSplitStore();
+    const { fineTune } = open(store);
+    const out = await fineTune.raiseAll();
+    if (out.kind !== "raised" || !out.more) throw new Error("追加のかけら節約が開始されていない");
+    const afterDeadline = Date.now() + RAISE_TIME_BUDGET_MS + 1;
+    const clock = vi.spyOn(Date, "now").mockReturnValue(afterDeadline);
+    try {
+      const options = await out.more;
+      expect(options).toMatchObject([{ savings: ["candy"], report: { timedOut: true } }]);
+      expect(options![0]!.result).toBe(out.options[0]!.result);
+      expect(fineTune.state.value!.rows).toBe(out.options[0]!.rows);
+      expect(fineTune.state.value!.version).toBe(out.version);
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
+  it("最適化: アメ節約で伸びなければ続けてかけら節約を求め、伸びればそれを入れる（後から求めるものは無い）", async () => {
     const { store } = await makeSavingSplitStore();
     // かけら節約で解く入力（本物のソルバーで確かめる）を先に集める
     const initialKey = JSON.stringify(store.evaluateRows(store.rows.value).plannerInput);
@@ -474,7 +494,7 @@ describe("useFineTune（設計書 §10.4）", () => {
     expect(fineTune.state.value!.rows).toBe(out.options[0]!.rows);
   });
 
-  it("全体のLvを伸ばす: 小窓のキャンセル（revertRaise）は、伸ばした直後の版のときだけ押す前の下書きへ戻す。やり直すで戻せる", async () => {
+  it("最適化: 小窓のキャンセル（revertRaise）は、伸ばした直後の版のときだけ押す前の下書きへ戻す。やり直すで戻せる", async () => {
     const { store } = await makeSavingSplitStore();
     const { fineTune } = open(store);
     const out = await fineTune.raiseAll();
@@ -492,7 +512,7 @@ describe("useFineTune（設計書 §10.4）", () => {
     expect(fineTune.state.value!.rows).toEqual(raisedRows);
   });
 
-  it("全体のLvを伸ばす: 求めている途中で取り消す（LvUp中止）と cancelled で、下書きは押す前のまま。また押せば伸びる", async () => {
+  it("最適化: 求めている途中で取り消す（最適化中止）と cancelled で、下書きは押す前のまま。また押せば伸びる", async () => {
     const { store } = await makeSavingSplitStore();
     const { fineTune } = open(store);
     // 求めていないときは何もしない
@@ -509,10 +529,25 @@ describe("useFineTune（設計書 §10.4）", () => {
     expect((await fineTune.raiseAll()).kind).toBe("raised");
   });
 
-  it("全体のLvを伸ばす: 実行役で解いている途中で取り消すと、解いている依頼を捨てて cancelled", async () => {
+  it("最適化: 既定Lvのプレビュー中でも、最初の押下で最後のLvを解き、結果をプレビューに反映する", async () => {
+    const { store } = await makeStore("100000000");
+    const { fineTune, scope, runs, runnerCounts } = open(store);
+    for (const level of [25, 26, 22]) fineTune.dispatch({ kind: "defaultBoostLevelSet", level });
+    await vi.waitFor(() => expect(runs).toHaveLength(1));
+    const before = runnerCounts.cancel;
+    expect(fineTune.raiseCheck.value.kind).toBe("possible");
+    const pending = fineTune.raiseAll();
+    expect(runnerCounts.cancel).toBeGreaterThan(before);
+    expect((await pending).kind).toBe("raised");
+    expect(fineTune.stale.value).toBe(false);
+    expect(runs).toHaveLength(1);
+    scope.stop();
+  });
+
+  it("最適化: 実行役で解いている途中で取り消すと、解いている依頼を捨てて cancelled", async () => {
     const { store } = await makeSavingSplitStore();
     // 押した版の結果が無い（はじめに解く）ようにして、実行役（作り物）へ依頼させ、返さないまま取り消す
-    // 実行役はプレビュー用（はじめに作る）と全体のLvを伸ばす用（押したときに作る）を分ける
+    // 実行役はプレビュー用（はじめに作る）と最適化用（押したときに作る）を分ける
     const scope = effectScope();
     const preview = fakeRunner();
     const raise = fakeRunner();
@@ -525,11 +560,14 @@ describe("useFineTune（設計書 §10.4）", () => {
     fineTune.cancelRaise();
     expect(await pending).toEqual({ kind: "cancelled" });
     expect(raise.runnerCounts.cancel).toBeGreaterThanOrEqual(1);
+    await vi.waitFor(() => expect(preview.runs).toHaveLength(1));
+    preview.runs[0]!.onResult({ result: solveLevelPlan(preview.runs[0]!.input), durationMs: 1 });
+    expect(fineTune.stale.value).toBe(false);
     expect(fineTune.raising.value).toBe(false);
     scope.stop();
   });
 
-  it("全体のLvを伸ばす: 後から求めるかけら節約は、止める（小窓を閉じた）か下書きが変わると何も返さない", async () => {
+  it("最適化: 後から求めるかけら節約は、止める（小窓を閉じた）か下書きが変わると何も返さない", async () => {
     const { store } = await makeSavingSplitStore();
     const { fineTune } = open(store);
     const out = await fineTune.raiseAll();
@@ -547,7 +585,7 @@ describe("useFineTune（設計書 §10.4）", () => {
     expect((await third.more)?.length).toBe(2);
   });
 
-  it("アメブ固定: 開いている間だけの印で、適用するものは無く（下書きは空のまま）、計算し直さない。元に戻せる。固定した行は全体のLvを伸ばすで動かない", async () => {
+  it("アメブ固定: 開いている間だけの印で、適用するものは無く（下書きは空のまま）、計算し直さない。元に戻せる。固定した行は最適化で動かない", async () => {
     const { store, p } = await makeSavingSplitStore();
     const { fineTune, runs } = open(store);
     const view = () => fineTune.rowViews.value.find((r) => r.id === p)!;
@@ -652,7 +690,82 @@ describe("useFineTune（設計書 §10.4）", () => {
     expect(priceAt(line)).toBeLessThan(before);
   });
 
-  it("全体のLvを伸ばす: 全員届いていれば allReached で、下書きを変えない", async () => {
+  it.each([0, 1])("余り最小のタブ%dを追加計算なしで適用し、通常計算と一致する", async (index) => {
+    const store = createCalcStore({ locale: ref("ja"), t });
+    store.setSlotBoostKind("full");
+    store.onBoostCandyRemainingInput("27");
+    store.onTotalShardsInput("199593");
+    store.updateSpeciesCandy(25, 195);
+    store.updateSpeciesCandy(7, 190);
+    store.updateUniversalCandy({ s: 3, m: 1, l: 0 });
+    addBoxRow(store, { boxId: "p", pokedexId: 25, srcLevel: 58, dstLevelDefault: 60, expType: 600, nature: "normal" });
+    addBoxRow(store, { boxId: "s", pokedexId: 7, srcLevel: 50, dstLevelDefault: 53, expType: 600, nature: "normal" });
+    store.onRowBoostCandy(store.rows.value[0]!.id, "6");
+    store.onRowBoostCandy(store.rows.value[1]!.id, "3");
+    await vi.waitFor(() => {
+      expect(store.planResultPending.value).toBe(false);
+      expect(store.planResult.value).not.toBeNull();
+    });
+    const { fineTune, scope, solves, counts, runs } = open(store);
+    const out = await fineTune.raiseAll();
+    if (out.kind !== "raised") throw new Error(out.kind);
+    expect(out.more).toBeNull();
+    const option = out.options[index]!;
+    expect(out.selected).toBe(0);
+    if (index !== out.selected) expect(fineTune.selectRaiseOption(option, out.version)).not.toBeNull();
+    const calls = solves();
+    const preview = fineTune.evaluated.value!.plannerInput;
+    expect(fineTune.apply()).toBe("applied");
+    expect(counts.replaced).toBe(1);
+    expect(solves()).toBe(calls);
+    expect(runs).toHaveLength(0);
+    scope.stop();
+    expect(store.evaluateRows(store.rows.value).plannerInput).toEqual(preview);
+    await vi.waitFor(() => {
+      expect(store.planResultPending.value).toBe(false);
+      expect(store.planResult.value!.pokemonResults.map(r => r.reachableLine))
+        .toEqual(option.result.pokemonResults.map(r => r.reachableLine));
+    });
+  });
+
+  it("睡眠2,000時間を含む4匹でアメ節約に変更がなければ、かけら節約を開きキャンセルで元に戻す", async () => {
+    const store = createCalcStore({ locale: ref("ja"), t, currentGameDate: "2026-12-13" });
+    store.setSlotBoostKind("full");
+    store.setItemCompareMode("surplusFirst");
+    store.onBoostCandyRemainingInput("3500");
+    store.onTotalShardsInput("12000000");
+    store.updateUniversalCandy({ s: 400, m: 100, l: 120 });
+    store.updateSpeciesCandy(133, 500);
+    store.updateSpeciesCandy(25, 300);
+    store.updateSleepSettings({ growthIncenseGsdDays: { beforeFullMoon: false, fullMoon: true, afterFullMoon: false } });
+    for (const [pokedexId, form, srcLevel, boost] of [[133, 1, 1, 738], [25, 11, 10, 718], [151, 0, 25, 1458], [26, 0, 30, 586]] as const) {
+      addBoxRow(store, {
+        boxId: String(pokedexId), pokedexId, srcLevel, dstLevelDefault: 70, nature: "normal",
+        pokemonType: getPokemonType(pokedexId, form), expType: getPokemonExpType(pokedexId, form),
+      });
+      const id = store.rows.value[store.rows.value.length - 1]!.id;
+      if (pokedexId === 133) store.setRowSleepTarget(id, 2000);
+      store.onRowBoostCandy(id, String(boost));
+    }
+    await vi.waitFor(() => expect(store.planResult.value?.summary.dreamShardsRemaining).toBe(1_919_902));
+    const { fineTune, solves, scope } = open(store);
+    const out = await fineTune.raiseAll();
+    if (out.kind !== "raised") throw new Error(out.kind);
+    expect(out.selected).toBe(1);
+    expect(out.options[0]!.report.rows).toHaveLength(0);
+    const shards = out.options[out.selected]!;
+    expect(shards.savings).toEqual(["shards"]);
+    expect(shards.report.candyUsed).toEqual({ before: 10651, after: 14152 });
+    expect(shards.report.shardsRemaining.after).toBe(4_463_947);
+    expect(fineTune.latest.value!.result).toBe(shards.result);
+    expect(solves()).toBeLessThanOrEqual(2);
+    expect(fineTune.revertRaise(out.version)).toBe(true);
+    expect(fineTune.isEmpty.value).toBe(true);
+    expect(fineTune.history.canUndo.value).toBe(false);
+    scope.stop();
+  });
+
+  it("最適化: 全員達成後、変更なしのタブに戻すと履歴が残らない", async () => {
     const { store } = await makeStore("100000000");
     store.updateSpeciesCandy(25, 100_000);
     await vi.waitFor(() => {
@@ -660,28 +773,30 @@ describe("useFineTune（設計書 §10.4）", () => {
       expect(store.planResult.value!.pokemonResults.every((p) => p.reachableLine.effectiveTargetReached)).toBe(true);
     });
     const { fineTune } = open(store);
-    expect((await fineTune.raiseAll()).kind).toBe("allReached");
+    const out = await fineTune.raiseAll();
+    if (out.kind !== "raised") throw new Error(out.kind);
+    expect(out.more).toBeNull();
+    expect(out.options).toHaveLength(2);
+    expect(out.selected).toBe(1);
+    expect(out.options[0]!.report.rows).toHaveLength(0);
+    expect(out.options[1]!.savings).toEqual(["shards"]);
+    expect(fineTune.state.value!.rows).toBe(out.options[1]!.rows);
+    expect(fineTune.latest.value!.result).toBe(out.options[1]!.result);
+    expect(fineTune.history.canUndo.value).toBe(true);
+    const back = fineTune.selectRaiseOption(out.options[0]!, out.version)!;
+    expect(fineTune.revertRaise(back)).toBe(true);
     expect(fineTune.isEmpty.value).toBe(true);
     expect(fineTune.history.canUndo.value).toBe(false);
   });
 
-  it("全体のLvを伸ばす: 見込みはモデルで判断しない。モデルで伸びない入力でも押せる見た目で、押すと解かずに unchanged になり、その版のあいだは押せない見た目", async () => {
-    // かけらが無く、イーブイはアメがあってもかけらで止まり、ピカチュウはアメが無い。どう配っても伸びない
-    const { store, a } = await makeStore("0");
-    const { fineTune, solves, runs } = open(store);
-    expect(fineTune.raiseCheck.value).toEqual({ kind: "possible" });
-    const out = await fineTune.raiseAll();
-    expect(out.kind).toBe("unchanged");
+  it("伸ばせないときも再実行でき、モデルで伸びないと分かればソルバーは呼ばない", async () => {
+    const { store } = await makeStore("0");
+    const { fineTune, solves } = open(store);
+    expect((await fineTune.raiseAll()).kind).toBe("unchanged");
+    expect(fineTune.raiseCheck.value.kind).toBe("possible");
+    expect((await fineTune.raiseAll()).kind).toBe("unchanged");
     expect(solves()).toBe(0);
-    expect(fineTune.raiseCheck.value).toEqual(out);
     expect(fineTune.isEmpty.value).toBe(true);
-    // 下書きを変えると、プレビューを待つ間は直前の見込み（押して伸びなかった）のまま。結果が届くと見込みに戻る（動かす行があるので possible）
-    expect(fineTune.dispatch({ kind: "step", rowId: a, by: 1 })).toHaveProperty("state");
-    expect(fineTune.raiseCheck.value).toEqual(out);
-    await vi.waitFor(() => expect(runs).toHaveLength(1));
-    expect(fineTune.raiseCheck.value).toEqual(out);
-    runs[0]!.onResult({ result: solveLevelPlan(fineTune.evaluated.value!.plannerInput!), durationMs: 1 });
-    expect(fineTune.raiseCheck.value).toEqual({ kind: "possible" });
   });
 
   it("すべて睡眠（アメを使わない睡眠目標）の行も、目標Lvを動かせる（アメブは動かせない。計算機と同じ）", async () => {

@@ -49,6 +49,7 @@ export type ExportTableRow = {
   growthIncense: number;
   napTickets: number;
   surplus: number;
+  carryover: number;
   /** 不足は計算画面の不足チップと同じ（律速の資源の1つと、アメブ枠）。無ければ 0 */
   candyShortage: number;
   shardsShortage: number;
@@ -94,6 +95,7 @@ export type ExportTableLabels = {
   growthIncense: string;
   napTickets: string;
   surplus: string;
+  carryover: string;
   candyShortage: string;
   shardsShortage: string;
   boostShortage: string;
@@ -148,6 +150,7 @@ const COLUMNS: readonly Column[] = [
   { label: "candyShortage", value: (r) => r.candyShortage, sum: true },
   { label: "shardsShortage", value: (r) => r.shardsShortage, sum: true },
   { label: "boostShortage", value: (r) => r.boostShortage, sum: true, boostOnly: true },
+  { label: "carryover", value: (r) => r.carryover, sum: true },
 ];
 
 /** 見出し・各行・合計行・表全体の情報を、セルの2次元配列で返す */
@@ -159,7 +162,9 @@ export function buildExportTable(params: {
   boostMode: boolean;
 }): Cell[][] {
   const { rows, meta, labels, boostMode } = params;
-  const columns = COLUMNS.filter((c) => boostMode || !c.boostOnly);
+  // 既存列の位置を保ち、持ち越しがあるときだけ末尾に追加する。
+  const hasCarryover = rows.some(row => row.carryover > 0);
+  const columns = COLUMNS.filter((c) => (boostMode || !c.boostOnly) && (hasCarryover || c.label !== "carryover"));
 
   const head = columns.map((c) => labels[c.label]);
   const body = rows.map((row) => columns.map((c) => c.value(row)));

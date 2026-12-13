@@ -96,7 +96,9 @@ export function buildPlannerInput(
     // `invalid_candy_family_key` でその行以降を丸ごと未達にしてしまう。
     if (pokedexId === undefined || !isValidPokedexId(pokedexId)) continue;
 
-    const pokemonType = row.pokemonType || getPokemonType(pokedexId);
+    const pokemonType = row.pokemonType && row.pokemonType !== 'unknown'
+      ? row.pokemonType
+      : getPokemonType(pokedexId);
     const toNextLevel = calcExp(row.srcLevel, row.srcLevel + 1, row.expType);
     const currentExpInLevel = row.expRemaining > 0
       ? Math.max(0, toNextLevel - row.expRemaining)

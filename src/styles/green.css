@@ -7,7 +7,7 @@
 
 /* ===== Variables ===== */
 :root {
-  /* テンキーのリセットキー（C と見分ける色。アース・ブルー（育成プランの合計カード・かけらの横棒））。下地 bg・枠と厚み rgb・記号 ink */
+  /* テンキーのリセットキー（C と見分ける色。アース・ブルー（育成プランの合計カード・かけらのステッカー））。下地 bg・枠と厚み rgb・記号 ink */
   /* 育成プランのカード #a1dbe8 のままでは少し暗かったので、色相はそのまま明度を 5% 上げた */
   --numKeypad-reset-bg: #b5e3ed;
   --numKeypad-reset-rgb: 108, 198, 219;
@@ -90,8 +90,12 @@ body {
 
 /* 育成プランは「地球を感じるクリーンカラー」。白い紙に、ランド・グリーン #b0d371・ライトサン・イエロー #ffe675・
    アース・ブルー #6cc6db の3色。アメブは緑（未使用は同じ緑の淡い色に赤い数字）、通常アメは黄、かけらは青にして、
-   カードと横棒の色をそろえる。文字は濃いオリーブ（--ink）、見出しの印・合計の文字は濃い緑（白地で 4.8）。 */
+   カードとステッカーの色をそろえる。文字は濃いオリーブ（--ink）、見出しの印・合計の文字は濃い緑（白地で 4.8）。 */
 .exportSheet {
+  --sticker-boost: #9ccb52;
+  --sticker-boost-ink: #183508;
+  --sticker-shards: #6cc6db;
+  --sticker-shards-ink: #07394a;
   --paper: #ffffff;
   --ink: #3f4a2b;
   --ink-rgb: 63, 74, 43;
@@ -111,12 +115,6 @@ body {
   --export-card-danger-bg: #e4f0c8;
   --export-card-label: var(--ink);
 
-  /* 横棒は白地でも見えるよう、緑は少し濃く、青は基本の色のまま */
-  --bar-fill: #9ccb52;
-  --bar-fill-rgb: 156, 203, 82;
-  --bar-shards-fill: #6cc6db;
-  --bar-shards-fill-rgb: 108, 198, 219;
-  --export-bar-fill-opacity: 1;
 
   --pie-0: #9ccb52;
   --pie-1: #6cc6db;
@@ -180,7 +178,7 @@ body {
 
 .calcSticky {
   --calc-sticky-tint: rgba(var(--accent-rgb), 0.065);
-  /* 横棒は育成プランと同じ「アメブ＝緑・かけら＝青」にそろえる。かけらの背景はプランと同じく青を 22% 重ねた色 */
+  /* 横棒は「アメブ＝緑・かけら＝青」にそろえる。かけらの背景は青を 22% 重ねた色 */
   --bar-fill: #9ccb52;
   --bar-fill-rgb: 156, 203, 82;
   --calc-shards-bar-fill: #6cc6db;

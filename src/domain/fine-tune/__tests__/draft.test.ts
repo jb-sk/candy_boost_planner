@@ -120,23 +120,25 @@ function makeDeps(info: Record<string, RowInfo>) {
     withBoostCandyReset(row) {
       return { ...row, boostOrExpAdjustment: undefined };
     },
-    /** 自動の行（個数もアメブ目標Lvも選んでいない・個数指定でない行）だけ、アメブ目標Lvを新しい既定（無ければ目標Lv）にする */
+    /** 計算機の「アメブ再割当」と同じく全員を配り直す: 個数を自動へ戻し、アメブ目標Lvを新しい既定（無ければ目標Lv）にする（変わらない行は同じ参照） */
     withDefaultBoostReachLevelRows(rowList, level, settings) {
       calls.defaultLevel.push({ level, settings });
-      return rowList.map((r) => (r.boostOrExpAdjustment === undefined && r.boostReachAuto !== false && r.candyTarget === undefined
-        ? { ...r, boostReachLevel: Math.min(level ?? r.dstLevel, r.dstLevel) }
-        : r));
+      return rowList.map((r) => {
+        const next: CalcRow = { ...r, boostOrExpAdjustment: undefined, boostReachAuto: true, boostReachLevel: Math.min(level ?? r.dstLevel, r.dstLevel) };
+        return JSON.stringify(next) === JSON.stringify(r) ? r : next;
+      });
     },
-    /** 現在Lvは 1〜目標Lv、あとEXPは 1〜100（0 は 100）。Lv を変えると個数指定が外れ、あとEXPは 100 に戻る */
+    /** 現在Lvは 1〜目標Lv、あとEXPは 1〜100（0 は 100）、累計睡眠時間は 0 以上。Lv を変えると個数指定が外れ、あとEXPは 100 に戻る */
     withRowIndividual(rowList, rowId, patch) {
       const row = rowList.find((r) => r.id === rowId)!;
       const level = patch.level === undefined ? row.srcLevel : Math.max(1, Math.min(row.dstLevel, Math.floor(patch.level)));
       const exp = patch.expRemaining !== undefined
         ? (Math.min(100, Math.max(0, Math.floor(patch.expRemaining))) || 100)
         : level !== row.srcLevel ? 100 : row.expRemaining;
-      if (level === row.srcLevel && exp === row.expRemaining) return rowList;
+      const sleepHours = patch.sleepHours === undefined ? row.sleepHours ?? 0 : Math.max(0, Math.floor(patch.sleepHours));
+      if (level === row.srcLevel && exp === row.expRemaining && sleepHours === (row.sleepHours ?? 0)) return rowList;
       return rowList.map((r) => (r.id === rowId
-        ? { ...r, srcLevel: level, expRemaining: exp, candyTarget: level !== row.srcLevel ? undefined : r.candyTarget }
+        ? { ...r, srcLevel: level, expRemaining: exp, ...(patch.sleepHours === undefined ? {} : { sleepHours }), candyTarget: level !== row.srcLevel ? undefined : r.candyTarget }
         : r));
     },
     canEditIndividual(row) {
@@ -231,7 +233,7 @@ describe("reduceFineTune: アメブ固定（boostLockSet）", () => {
     const unlocked = run(locked.state, { kind: "boostLockSet", rowId: "a", on: false });
     if ("rejected" in unlocked) throw new Error(unlocked.rejected);
     expect(unlocked.state.boostLocks).toEqual({});
-    // アメブなしのスロットでは固定できない（全体のLvを伸ばすが無い）
+    // アメブなしのスロットでは固定できない（最適化が無い）
     expect(withBoostSlot(t, "none")(t.initial, { kind: "boostLockSet", rowId: "a", on: true })).toEqual({ rejected: "excluded" });
   });
 
@@ -342,7 +344,7 @@ describe("boostRange / reduceFineTune: アメブ（D36、D37）", () => {
     expect(t.ok(t.initial, { kind: "targetSet", rowId: "s", level: 40 }).rows[2]!.dstLevel).toBe(40);
     expect(rows.map((r) => rowExclusion(r, t.deps.evaluateRows(rows)))).toEqual([null, "noCandy", "sleepOnly", "maxLevel"]);
     expect(rows.map((r) => canAdjustTarget(r))).toEqual([true, true, true, false]);
-    // 操作パネルでは個数指定の行のアメブも動かせるが、機械（全体のLvを伸ばす）は動かさない
+    // 操作パネルでは個数指定の行のアメブも動かせるが、機械（最適化）は動かさない
     const evaluated = t.deps.evaluateRows(rows);
     expect(rows.map((r) => rowExclusion(r, evaluated) === null)).toEqual([true, false, false, false]);
     expect(rows.map((r) => canAutoAdjustBoost(evaluated, r))).toEqual([false, false, false, false]);
@@ -413,7 +415,7 @@ describe("reduceFineTune: アメブ目標Lv（boostLevelSet）", () => {
 
 describe("reduceFineTune: 設定欄（最小限のアメブ・既定のアメブ目標Lv・かけら・万能アメ）", () => {
   const rows = () => [
-    makeRow("auto", { dstLevel: 60, boostReachLevel: 60 }),
+    makeRow("auto", { dstLevel: 60, boostReachLevel: 60, boostReachAuto: true }),
     makeRow("manual", { dstLevel: 60, boostReachLevel: 60, boostOrExpAdjustment: 30 }),
     makeRow("picked", { dstLevel: 60, boostReachLevel: 45, boostReachAuto: false }),
   ];
@@ -451,13 +453,16 @@ describe("reduceFineTune: 設定欄（最小限のアメブ・既定のアメブ
     expect(t.run(t.initial, { kind: "universalCandySet", size: "s", count: Number.NaN })).toEqual({ rejected: "invalidValue" });
   });
 
-  it("既定のアメブ目標Lvは、自動の行だけをすぐ新しい既定で配り直す（手で入れた行・アメブ目標Lvを選んだ行はそのまま）", () => {
+  it("既定のアメブ目標Lvは、手入力・個別目標を含む全員をすぐ新しい既定で配り直す", () => {
     const t = setup(rows(), info);
     const out = t.ok(t.initial, { kind: "defaultBoostLevelSet", level: 40 });
     expect(out.settings).toEqual({ defaultBoostReachLevel: 40 });
     expect(out.rows[0]).toMatchObject({ id: "auto", boostReachLevel: 40 });
-    expect(out.rows[1]).toBe(t.initial.rows[1]);
-    expect(out.rows[2]).toBe(t.initial.rows[2]);
+    for (const row of out.rows) {
+      expect(row.boostReachLevel).toBe(40);
+      expect(row.boostReachAuto).toBe(true);
+      expect(row.boostOrExpAdjustment).toBeUndefined();
+    }
     expect(t.calls.defaultLevel.at(-1)).toEqual({ level: 40, settings: undefined });
     // 計算機の設定と同じく、1 未満は「目標Lvと同じ」（null）、70 より上は 70
     expect(t.ok(t.initial, { kind: "defaultBoostLevelSet", level: 99 }).settings).toEqual({ defaultBoostReachLevel: MAX_LEVEL });
@@ -465,17 +470,19 @@ describe("reduceFineTune: 設定欄（最小限のアメブ・既定のアメブ
     expect(t.run(t.initial, { kind: "defaultBoostLevelSet", level: Number.NaN })).toEqual({ rejected: "invalidValue" });
   });
 
-  it("既定のアメブ目標Lvを開いた時点の値へ戻すと、配り直した行は開いた時点の行（同じ参照）に戻り、下書きは空になる", () => {
+  it("既定を戻しても手入力は復活せず、自動の行だけ開いた時点の参照に戻る", () => {
     const t = setup(rows(), info);
     const changed = t.ok(t.initial, { kind: "defaultBoostLevelSet", level: 40 });
     const back = t.ok(changed, { kind: "defaultBoostLevelSet", level: null });
     expect(back.rows[0]).toBe(t.initial.rows[0]);
     expect(back.settings).toEqual({});
-    expect(isDraftEmpty(t.base, back)).toBe(true);
+    expect(back.rows[1]!.boostOrExpAdjustment).toBeUndefined();
+    expect(back.rows[2]!.boostReachLevel).toBe(60);
+    expect(isDraftEmpty(t.base, back)).toBe(false);
   });
 
   it("設定のリセットは、設定を開いた時点へ戻し、既定のアメブ目標Lvで配り直した行も開いた時点の設定で配り直す", () => {
-    const t = setup(rows(), info);
+    const t = setup(rows().slice(0, 1), info);
     let s = t.ok(t.initial, { kind: "defaultBoostLevelSet", level: 40 });
     s = t.ok(s, { kind: "shardsSet", count: 9999 });
     s = t.ok(s, { kind: "minimizeBoostSet", on: true });
@@ -722,7 +729,7 @@ describe("reduceFineTune: 調整バーのリセット（revertRow）", () => {
   });
 });
 
-describe("reduceFineTune: 全体のLvを伸ばす（raise）", () => {
+describe("reduceFineTune: 最適化（raise）", () => {
   it("同じ顔ぶれ・順番の行一覧を1つの op で入れ、版を1つ進める。同じ行一覧なら変えない", () => {
     const t = setup([makeRow("a"), makeRow("b")], { a: { full: 50, need: 100 }, b: { full: 50, need: 100 } });
     const rows = [{ ...t.initial.rows[0]!, boostOrExpAdjustment: 10 }, t.initial.rows[1]!];
@@ -789,12 +796,26 @@ describe("reduceFineTune: 行の詳細（現在Lv・あとEXP・アメ在庫）"
     expect(t.ok(exp, { kind: "expRemainingSet", rowId: "a", exp: 0 }).rows[0]!.expRemaining).toBe(100);
   });
 
-  it("リンク切れの行の現在Lv・あとEXP、種族不明の行の在庫は individualLocked", () => {
+  it("累計睡眠時間は個数指定の記録にも反映し、再割当後は古い記録を外す", () => {
+    const t = setup([makeRow("a")], { a: { full: 10, need: 100 } });
+    const candied = t.ok(t.initial, { kind: "candySet", rowId: "a", candy: 50 });
+    const slept = t.ok(candied, { kind: "sleepHoursSet", rowId: "a", hours: 500 });
+    expect(slept.rows[0]).toMatchObject({ sleepHours: 500, candyTarget: 50 });
+    expect(slept.candyRecords.a!.before.sleepHours).toBe(500);
+    const reset = t.ok(slept, { kind: "defaultBoostLevelSet", level: 20 });
+    expect(reset.candyRecords).toEqual({});
+    expect(reset.rows[0]).toMatchObject({ sleepHours: 500, candyTarget: 50 });
+    expect(t.ok(slept, { kind: "sleepHoursSet", rowId: "a", hours: -1 }).rows[0]!.sleepHours).toBe(0);
+    expect(t.ok(slept, { kind: "sleepHoursSet", rowId: "a", hours: 100000 }).rows[0]!.sleepHours).toBe(99999);
+  });
+
+  it("リンク切れの行の現在Lv・あとEXP・累計睡眠時間、種族不明の行の在庫は individualLocked", () => {
     const t = setup([makeRow("b", { boxId: "broken" }), makeRow("u", { pokedexId: 0 })], {
       b: { full: 10, need: 100 }, u: { full: 10, need: 100 },
     });
     expect(t.run(t.initial, { kind: "srcLevelSet", rowId: "b", level: 20 })).toEqual({ rejected: "individualLocked" });
     expect(t.run(t.initial, { kind: "expRemainingSet", rowId: "b", exp: 20 })).toEqual({ rejected: "individualLocked" });
+    expect(t.run(t.initial, { kind: "sleepHoursSet", rowId: "b", hours: 20 })).toEqual({ rejected: "individualLocked" });
     expect(t.run(t.initial, { kind: "stockSet", rowId: "u", count: 20 })).toEqual({ rejected: "individualLocked" });
   });
 

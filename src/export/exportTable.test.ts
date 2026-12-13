@@ -14,7 +14,7 @@ const labels: ExportTableLabels = {
   targetLevel: "目標Lv", sleepTarget: "睡眠目標", remainingExp: "残EXP", remainingSleepTime: "残EXPの睡眠時間", restTime: "睡眠・島の時間", restReachLevel: "睡眠・島到達Lv",
   boostReachLevel: "アメブ目標Lv", boostCandy: "アメブ", normalCandy: "通常アメ", totalCandy: "アメ合計", shards: "かけら",
   species: "種族アメ", typeS: "タイプS", typeM: "タイプM", universalS: "万能S", universalM: "万能M", universalL: "万能L",
-  growthIncense: "成長のお香", napTickets: "おひるね島チケット", surplus: "余り",
+  growthIncense: "成長のお香", napTickets: "おひるね島チケット", surplus: "余り", carryover: "持ち越し",
   candyShortage: "アメ不足", shardsShortage: "かけら不足", boostShortage: "アメブ不足",
   total: "合計", exportedAt: "出力日時", boostKind: "アメブ種別", boostUsed: "アメブ使用", boostCap: "アメブ上限",
   boostUnused: "アメブ未使用", shardsUsed: "かけら使用", shardsCap: "かけら上限",
@@ -31,12 +31,21 @@ function row(patch: Partial<ExportTableRow> = {}): ExportTableRow {
     sleepTarget: "おひるね島（アメ在庫）", remainingExp: 5804, remainingSleepTime: "約45日（585時間）", restTime: "38日16時間39分", restReachLevel: "約70",
     boostReachLevel: 69, boostCandy: 20, normalCandy: 28, totalCandy: 48, shards: 126882,
     species: 48, typeS: 0, typeM: 0, universalS: 0, universalM: 0, universalL: 0,
-    growthIncense: 0, napTickets: 0, surplus: 0, candyShortage: 0, shardsShortage: 0, boostShortage: 0,
+    growthIncense: 0, napTickets: 0, surplus: 0, carryover: 0, candyShortage: 0, shardsShortage: 0, boostShortage: 0,
     ...patch,
   };
 }
 
 describe("buildExportTable", () => {
+  it("持ち越しがあるときだけ末尾に列を足し、余りと別に集計する", () => {
+    const table = buildExportTable({
+      rows: [row({ surplus: 2, carryover: 3 }), row({ carryover: 4 })],
+      meta, labels, boostMode: false,
+    });
+    expect(table.slice(0, 4).map(line => line.at(-1))).toEqual(["持ち越し", 3, 4, 7]);
+    expect(table[3]![table[0]!.indexOf("余り")]).toBe(2);
+  });
+
   it("並びは 見出し → 行 → 合計 → 空行 → 表全体の情報。合計は数の列だけ足す", () => {
     const table = buildExportTable({
       rows: [row(), row({ title: "B", boostCandy: 5, normalCandy: 1, totalCandy: 6, shards: 100, species: 2, universalS: 4, growthIncense: 3, napTickets: 2, candyShortage: 7 })],

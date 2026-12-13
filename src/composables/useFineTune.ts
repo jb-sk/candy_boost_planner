@@ -53,15 +53,15 @@ export interface UseFineTuneOptions {
   createRunner?: () => PlannerRunner;
   now?: () => number;
   previewDelayMs?: number;
-  /** 「全体のLvを伸ばす」で配り方を確かめるために解く。テストで差し替える。既定は専用の実行役（ワーカー） */
+  /** 「最適化」で配り方を確かめるために解く。テストで差し替える。既定は専用の実行役（ワーカー） */
   solvePlan?: SolvePlan;
 }
 
 export type FineTuneApplyResult = "applied" | "empty" | "stale" | "notReady";
 
 /**
- * 「全体のLvを伸ばす」の結果。"failed" は計算に失敗した、"busy" は求めている途中。
- * 伸びたときの `version` は、先頭の通りを入れた下書きの版（別の通りに替えるときに渡す。`selectRaiseOption`）
+ * 「最適化」の結果。"failed" は計算に失敗した、"busy" は求めている途中。
+ * `version` は、選択中の案を入れた下書きの版（別の案に替えるときに渡す。`selectRaiseOption`）
  */
 export type FineTuneRaiseResult =
   | Exclude<RaiseOutcome, { kind: "raised" }>
@@ -71,9 +71,12 @@ export type FineTuneRaiseResult =
      * はじめに求めた通り（ふつうはアメ節約。アメ節約で伸びなかったときはかけら節約）。残りの節約するものは裏で求める（`more`）
      */
     options: readonly RaiseOption[];
+    /** 最初に下書きへ入れた案のタブ番号 */
+    selected: number;
     version: number;
     /**
      * 残りの節約するもの（かけら節約）を求め終えたときの通りの並び（`options` の後ろへ足し、同じ結果はまとめたもの）。
+     * 時間切れなら先に出した案に途中結果の印を付けて返す。
      * 止めた（`stopRaiseMore`・閉じた・下書きが変わった）・失敗した・伸びなかったときは null。reject しない。
      * 残りが無い（はじめに両方とも求めた）ときは Promise ではなく null
      */
@@ -83,7 +86,7 @@ export type FineTuneRaiseResult =
 
 /**
  * シンプルの組み立て。基準の固定、下書き、op を reducer に通すこと、下書きの履歴、
- * プレビュー（間引きと実行役）、最新の結果、「全体のLvを伸ばす」、適用、ゲーム内の日付の停止と再開を持つ。
+ * プレビュー（間引きと実行役）、最新の結果、「最適化」、適用、ゲーム内の日付の停止と再開を持つ。
  * 上限・候補の計算は持たず、ドメイン（draft / raise / rowView）を呼ぶだけ。
  *
  * 日付の停止と実行役の破棄は、呼び出したコンポーネントの寿命（スコープ）に結びつける。
@@ -139,7 +142,7 @@ export function useFineTune(calc: CalcStore, options: UseFineTuneOptions) {
     latestSource = s;
   }
   const previewFailed = ref(false);
-  /** 「全体のLvを伸ばす」を求めている間 true。下書きを変える操作を受け付けない */
+  /** 「最適化」を求めている間 true。下書きを変える操作を受け付けない */
   const raising = ref(false);
 
   // ===== 基準 =====
@@ -314,29 +317,18 @@ export function useFineTune(calc: CalcStore, options: UseFineTuneOptions) {
     return buildSummary({ base: b, evaluated: ev, latest: latest.value, hasBoost: hasBoost.value });
   });
 
-  // ===== 全体のLvを伸ばす =====
-  /** 押して解いたが伸びなかった版と、その結果。同じ版のあいだは、押しても同じ結果になる */
-  const raiseSettled = shallowRef<{ version: number; outcome: RaiseCheck } | null>(null);
-  const RAISE_POSSIBLE: RaiseCheck = { kind: "possible" };
-  let settledRaiseCheck: RaiseCheck = RAISE_POSSIBLE;
-  /**
-   * 押して伸びるかの見込み。伸びないと確かに分かっている（全員届いた・動かす行が無い・この版で押して伸びなかった）なら
-   * その理由、分からなければ possible。モデルでの判断は使わない（外れることがあるため。押せばモデルで伸びないときは
-   * 解かずにすぐ分かり、この版のあいだは押せない見た目になる）。プレビュー計算中は直前の見込みを使い回す（結果が届くまで行き来させない）。
-   */
+  // ===== 最適化 =====
+  // プレビューが古ければ、押した時点の入力を解いてから判断する。
   const raiseCheck = computed<RaiseCheck>(() => {
-    const b = base.value;
     const s = state.value;
     const ev = evaluated.value;
     const l = latest.value;
-    if (b === null || s === null || ev === null || l === null) return RAISE_POSSIBLE;
-    const settled = raiseSettled.value;
-    // 押して伸びなかった版の見込みも「直前の見込み」として覚える（下書きを変えてプレビューを待つ間、押せる見た目へ戻さない）
-    if (settled !== null && settled.version === s.version) return (settledRaiseCheck = settled.outcome);
-    if (l.version !== s.version) return settledRaiseCheck;
-    settledRaiseCheck = checkRaise({ rows: s.rows, boostLocks: s.boostLocks, evaluated: ev, result: l.result });
-    return settledRaiseCheck;
+    if (s === null || ev === null || l === null || l.version !== s.version) return { kind: "possible" };
+    return checkRaise({ rows: s.rows, boostLocks: s.boostLocks, evaluated: ev, result: l.result });
   });
+
+  // 変更なしのタブも選べるので、履歴の先頭が常に最適化の操作とは限らない。
+  let raiseStart: { state: FineTuneState; history: FineTuneHistory; version: number; changed: boolean } | null = null;
 
   let disposed = false;
   let raiseRunner: PlannerRunner | null = null;
@@ -364,11 +356,11 @@ export function useFineTune(calc: CalcStore, options: UseFineTuneOptions) {
 
   /** 裏で求めている残りの節約するもの（`raiseMore`）。止めるときに `stopped` を立てる */
   let raiseMoreRun: { stopped: boolean } | null = null;
-  /** 押して求めている途中の「全体のLvを伸ばす」（`raiseAll`）。取り消すときに `stopped` を立てる */
+  /** 押して求めている途中の「最適化」（`raiseAll`）。取り消すときに `stopped` を立てる */
   let raiseRun: { stopped: boolean } | null = null;
 
   /**
-   * 押して求めている途中の「全体のLvを伸ばす」を取り消す（「LvUp中止」）。解いている途中の依頼も捨て、下書きは押す前のまま。
+   * 押して求めている途中の「最適化」を取り消す（「最適化中止」）。解いている途中の依頼も捨て、下書きは押す前のまま。
    * `raiseAll` は cancelled を返す。求めていなければ何もしない
    */
   function cancelRaise(): void {
@@ -406,6 +398,9 @@ export function useFineTune(calc: CalcStore, options: UseFineTuneOptions) {
     raiseMoreRun = run;
     try {
       const out = await raiseLevels({ ...input, savings: rest, isCancelled: () => disposed || run.stopped || state.value?.version !== version });
+      if (out.kind === "unchanged" && out.timedOut) {
+        return first.map(option => ({ ...option, report: { ...option.report, timedOut: true } }));
+      }
       return out.kind === "raised" ? mergeRaiseOptions(first, out.options) : null;
     } catch (error) {
       if (!disposed && !run.stopped) console.error("[fine-tune] raise failed:", error);
@@ -424,8 +419,9 @@ export function useFineTune(calc: CalcStore, options: UseFineTuneOptions) {
   }
 
   /**
+   * 余り最小では両タブの結果を一緒に受け取る。以下の分割計算は他方針の未達時のみ。
    * 全員のアメブ（とそれで決まる使うアメ）をまとめて動かし、届かない行を上から伸ばす（`raiseLevels`）。固定した行は動かさない。
-   * はじめはアメ節約だけを求め、伸びたらその通りを下書きへ1つの op で入れ（元に戻す1回で戻る）、解いた結果をそのまま
+   * 全員達成時は最初から両方の節約案を返す。未達なら、はじめはアメ節約だけを求め、伸びたらその通りを下書きへ1つの op で入れ（元に戻す1回で戻る）、解いた結果をそのまま
    * 最新の結果にする。かけら節約はその後に裏で求める（`more`。待ち時間を半分にする）。
    * アメ節約で伸びなければ（粒度・余りゲートで採れなかったなど）、同じ呼び出しで続けてかけら節約を求め、伸びればそれを
    * 入れる（`untilRaised`。両方とも伸びなければ伸びない。設計書 §5.5）。このとき後から求めるものは無い（`more` は null）。
@@ -442,6 +438,11 @@ export function useFineTune(calc: CalcStore, options: UseFineTuneOptions) {
     raiseRun = run;
     const fromVersion = s.version;
     const l = latest.value;
+    // 同じ下書きを並行して解かず、最適化の初回計算をプレビューにも使う。
+    if (stale.value) {
+      clearPreviewTimer();
+      runner.cancel();
+    }
     try {
       const input = {
         deps,
@@ -454,23 +455,27 @@ export function useFineTune(calc: CalcStore, options: UseFineTuneOptions) {
         solve: options.solvePlan ?? runnerSolve,
         cache: createRaiseCache(),
       };
-      const out = await raiseLevels({ ...input, untilRaised: true, isCancelled: () => disposed || run.stopped || state.value?.version !== fromVersion });
+      const out = await raiseLevels({
+        ...input,
+        untilRaised: true,
+        isCancelled: () => disposed || run.stopped || state.value?.version !== fromVersion,
+        onInitialResult: (result) => adoptResult(s, result),
+      });
       if (run.stopped) return { kind: "cancelled" };
-      if (out.kind === "allReached" || out.kind === "unchanged" || out.kind === "unavailable") {
-        // この版のあいだは押しても伸びない。ボタンを押せない見た目にする
-        if (state.value?.version === fromVersion) raiseSettled.value = { version: fromVersion, outcome: out };
-        return out;
-      }
       if (out.kind !== "raised") return out;
-      const first = out.options[0];
+      // タブの順はアメ、かけらのまま。片方だけに変更があれば、その案を開く。
+      const selected = Math.max(0, out.options.findIndex(option => option.report.rows.length > 0));
+      const first = out.options[selected];
       if (first === undefined) return { kind: "cancelled" };
+      const previousHistory = history.value;
       const reduced = dispatch({ kind: "raise", rows: first.rows, fromVersion });
       if (!("state" in reduced)) return { kind: "cancelled" };
       adoptResult(reduced.state, first.result);
       const version = reduced.state.version;
-      // 伸びた節約するものまでは求めた（`untilRaised`）。残りは後から求める
-      const rest = RAISE_SAVINGS.slice(RAISE_SAVINGS.indexOf(first.savings[0]!) + 1);
-      return { kind: "raised", options: out.options, version, more: rest.length > 0 ? raiseMore(input, out.options, rest, version) : null };
+      raiseStart = { state: s, history: previousHistory, version, changed: reduced.state !== s };
+      // アメ節約だけ先に出したときに限り、かけら節約を裏で求める。
+      const rest = out.options.length === 1 && first.savings[0] === "candy" ? RAISE_SAVINGS.slice(1) : [];
+      return { kind: "raised", options: out.options, selected, version, more: rest.length > 0 ? raiseMore(input, out.options, rest, version) : null };
     } catch (error) {
       if (disposed || run.stopped) return { kind: "cancelled" };
       console.error("[fine-tune] raise failed:", error);
@@ -478,6 +483,8 @@ export function useFineTune(calc: CalcStore, options: UseFineTuneOptions) {
     } finally {
       if (raiseRun === run) raiseRun = null;
       raising.value = false;
+      // 初回計算の途中で中止・失敗したときだけ、止めたプレビューを再開する。
+      if (!disposed && state.value === s && stale.value) schedulePreview();
     }
   }
 
@@ -490,16 +497,18 @@ export function useFineTune(calc: CalcStore, options: UseFineTuneOptions) {
     const s = state.value;
     const ev = evaluated.value;
     if (b === null || s === null || ev === null || raising.value || s.version !== version) return null;
-    // 伸ばす前の下書き（履歴の一番上）へ戻してから、選んだ通りを入れ直す
-    const stepped = undoDraft(history.value, s, now());
-    if (stepped === null) return null;
-    const before = stepped.state;
-    const out = reduceFineTune(b, before, { kind: "raise", rows: option.rows, fromVersion: before.version }, deps, ev, latest.value);
-    if ("rejected" in out || isSameDraftContent(before, out.state)) return null;
-    history.value = recordDraft(stepped.history, before, undefined, now());
-    state.value = out.state;
-    adoptResult(out.state, option.result);
-    return out.state.version;
+    const start = raiseStart;
+    if (start === null || start.version !== version) return null;
+    const before = { ...start.state, version };
+    const out = reduceFineTune(b, before, { kind: "raise", rows: option.rows, fromVersion: version }, deps, ev, latest.value);
+    if ("rejected" in out) return null;
+    const changed = !isSameDraftContent(before, out.state);
+    const next = changed ? out.state : { ...before, version: version + 1 };
+    history.value = changed ? recordDraft(start.history, start.state, undefined, now()) : start.history;
+    state.value = next;
+    raiseStart = { ...start, version: next.version, changed };
+    adoptResult(next, option.result);
+    return next.version;
   }
 
   /**
@@ -510,8 +519,9 @@ export function useFineTune(calc: CalcStore, options: UseFineTuneOptions) {
   function revertRaise(version: number): boolean {
     const s = state.value;
     if (s === null || raising.value || s.version !== version) return false;
+    if (raiseStart?.version !== version) return false;
     stopRaiseMore();
-    return stepHistory(undoDraft);
+    return !raiseStart.changed || stepHistory(undoDraft);
   }
 
   // ===== 適用 =====

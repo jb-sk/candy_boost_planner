@@ -4,6 +4,7 @@ import type { ExactSupplyMode, ExactSupplyRow } from '../../../src/domain/level-
 import { itemCountsFromPriority } from '../../../src/domain/level-planner/core/itemPriority';
 import type { CandyInventory } from '../../../src/domain/level-planner/types';
 import { getCandyFamilyKey } from '../../../src/domain/pokesleep/candy-family';
+import { getPokemonNameJa, getPokemonType } from '../../../src/domain/pokesleep/pokemon-names';
 
 /**
  * このファイルの fixture は需要充足だけを扱うので、`candyDemandMet` はここで既定を与える。
@@ -54,6 +55,69 @@ const rows = [
 ];
 
 describe('exactSupplyRefine', () => {
+  it('同じタイプで余り0の同点案は、種族数を固定しても元の行別内訳を保つ', () => {
+    const stock: CandyInventory = {
+      species: { [getCandyFamilyKey(147)]: 3, [getCandyFamilyKey(380)]: 5 },
+      typeCandy: { Dragon: { s: 3, m: 0 } },
+      universal: { s: 4, m: 0, l: 0 },
+    };
+    // どちらの行にも、種族アメのほかにタイプSを3個か万能Sを4個使える。
+    const dragons = [147, 380].map((pokedexId, index) => {
+      const species = index === 0 ? 3 : 5;
+      return {
+        id: String(pokedexId), pokedexId, name: getPokemonNameJa(pokedexId)!, type: getPokemonType(pokedexId),
+        totalCandyCount: species + 12,
+        selected: { species, typeS: index === 0 ? 0 : 3, typeM: 0, universalS: index === 0 ? 4 : 0,
+          universalM: 0, universalL: 0, supply: species + 12, surplus: 0 },
+      };
+    });
+    const fixed = dragons.map(row => ({ ...row, fixedSpecies: row.selected.species }));
+    const expected = refineExactSupply(dragons, stock, 'surplusFirst');
+    expect(expected.status).toBe('ok');
+    expect(refineExactSupply(fixed, stock, 'surplusFirst')).toEqual(expected);
+    // MとLの在庫が大きく、使用数を安全な整数に収められない場合も同じ。同じ需要ではM・Lは使えない。
+    const large = { ...stock, universal: { s: 4, m: 100_000_000, l: 100_000_000 } };
+    expect(refineExactSupply(fixed, large, 'surplusFirst')).toEqual(expected);
+  });
+
+  it('同じタイプの使用数が同じでも余りが出るときは、到達行の余りが少ない後の案を残す', () => {
+    const stock: CandyInventory = { species: {}, typeCandy: { Dragon: { s: 2, m: 0 } }, universal: { s: 4, m: 0, l: 0 } };
+    const base = { species: 0, typeM: 0, universalM: 0, universalL: 0 };
+    const result = refineExactSupply([
+      { id: 'dratini', pokedexId: 147, name: 'ミニリュウ', type: 'Dragon', fixedSpecies: 0, totalCandyCount: 12,
+        selected: { ...base, typeS: 2, universalS: 2, supply: 14, surplus: 2 } },
+      { id: 'latias', pokedexId: 380, name: 'ラティアス', type: 'Dragon', fixedSpecies: 0, totalCandyCount: 3,
+        candyDemandMet: false, selected: { ...base, typeS: 0, universalS: 1, supply: 3, surplus: 0 } },
+    ], stock, 'surplusFirst');
+    // いずれもタイプS1個と万能S4個を使用。境界行に余り1を移すと到達行が余り0になる。
+    expect(result).toMatchObject({ status: 'ok', bestRows: [
+      { typeS: 0, universalS: 4, surplus: 0 }, { typeS: 1, universalS: 0, surplus: 1 },
+    ] });
+  });
+
+  it('10匹・350枠で到達7匹と境界のプリンを再検討するとき、組み合わせ上限を維持する', () => {
+    const stock: CandyInventory = { species: {}, typeCandy: {}, universal: { s: 100, m: 25, l: 8 } };
+    // 図鑑番号、タイプS・M、万能S・M・Lの順。各行で種族アメを150個使う。
+    const plan = [
+      [1, 4, 3, 41, 1, 0], [4, 4, 3, 41, 1, 0], [7, 4, 3, 3, 2, 1], [25, 4, 3, 2, 2, 1],
+      [133, 4, 3, 1, 2, 1], [147, 0, 0, 2, 1, 4], [380, 4, 3, 10, 16, 1], [39, 4, 3, 0, 0, 0],
+    ] as const;
+    const reached = plan.map(([pokedexId, typeS, typeM, universalS, universalM, universalL]) => {
+      const type = getPokemonType(pokedexId);
+      stock.species[getCandyFamilyKey(pokedexId)] = 150;
+      stock.typeCandy[type] = { s: 4, m: 3 };
+      const supply = 150 + 4 * typeS + 25 * typeM + 3 * universalS + 20 * universalM + 100 * universalL;
+      return {
+        id: String(pokedexId), name: getPokemonNameJa(pokedexId)!, pokedexId, type,
+        totalCandyCount: supply, fixedSpecies: 150, candyDemandMet: pokedexId !== 39,
+        selected: { species: 150, typeS, typeM, universalS, universalM, universalL, supply, surplus: 0 },
+      };
+    });
+    expect(refineExactSupply(reached, stock, 'surplusFirst')).toMatchObject({
+      status: 'inconclusive', reason: 'too_many_component_transitions',
+    });
+  });
+
   it('surplusFirstの固定需要refineでも同じ余り合計ならLvMAX余り0達成数を優先する', () => {
     const surplusOne = { species: 0, typeS: 0, typeM: 0, universalS: 0, universalM: 0, universalL: 0, supply: 1, surplus: 1 };
     const surplusZero = { ...surplusOne, supply: 0, surplus: 0 };

@@ -92,7 +92,7 @@
     <!-- 睡眠目標（200h〜2000h・睡眠・おひるね島。計算機と同じ名前）。アメ在庫・チケットを使うときは印を付ける -->
     <button
       class="fineTuneRow__cell fineTuneRow__cell--sleep"
-      :class="cellClass('sleep', true, row.sleepTarget.changed)"
+      :class="cellClass('sleep', true, row.sleepTarget.changed || row.individual.sleepHours.value !== row.individual.sleepHours.base)"
       type="button"
       data-testid="fine-tune-row-sleep"
       :aria-label="`${t('calc.fineTune.field.sleep')} ${sleepText.name}${sleepText.icons}`"
@@ -126,7 +126,7 @@
       :aria-pressed="selectedField === 'boost'"
       @click="emit('select', row.exclusion === null && row.boost !== null ? 'boost' : 'row')"
     >
-      <!-- LvUp! でアメブを固定した行は、欄の隅に小さな錠（数字の幅を取らない） -->
+      <!-- 最適化 でアメブを固定した行は、欄の隅に小さな錠（数字の幅を取らない） -->
       <svg v-if="row.boost?.locked" class="fineTuneRow__lock" data-testid="fine-tune-row-boost-lock" aria-hidden="true" viewBox="0 0 16 16" width="9" height="9"><path d="M5 7.5V5a3 3 0 0 1 6 0v2.5" fill="none" stroke="currentColor" stroke-width="2"/><rect x="2.5" y="7" width="11" height="8" rx="1.8" fill="currentColor"/></svg>{{ boostText }}</button>
 
     <button

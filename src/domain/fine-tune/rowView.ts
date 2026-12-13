@@ -99,7 +99,7 @@ export interface FineTuneRowView {
     /** shortCandy の行が目標へ届くのに要るアメの数（全部アメブで上げたとき）。分からなければ null */
     neededCandy: number | null;
     manual: boolean;
-    /** 「全体のLvを伸ばす」にアメブを動かさせない（固定した）行 */
+    /** 「最適化」にアメブを動かさせない（固定した）行 */
     locked: boolean;
     /** 固定できる行（機械がアメブを動かす行。個数指定・対象外の行は機械が元から動かさない） */
     lockable: boolean;
@@ -128,6 +128,8 @@ export interface FineTuneRowView {
   individual: {
     srcLevel: Change<number> & { min: number; max: number };
     expRemaining: Change<number> & { max: number };
+    /** 累計睡眠時間（睡眠の欄で動かす。時間の睡眠目標で、目標までの残り時間を決める） */
+    sleepHours: Change<number>;
     editable: boolean;
   };
   /** その行の進化系の種族アメの在庫（下書きの値）。種族不明の行は null */
@@ -325,6 +327,7 @@ export function buildRowViews(input: RowViewInput): FineTuneRowView[] {
           value: displayExpRemaining(row),
           max: expToNextLevel(row.srcLevel, row.expType),
         },
+        sleepHours: { base: baseRow.sleepHours ?? 0, value: row.sleepHours ?? 0 },
         editable: deps.canEditIndividual(row),
       },
       stock: stockOf(row),

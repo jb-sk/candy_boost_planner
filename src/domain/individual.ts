@@ -56,7 +56,7 @@ export function resolveIndividual(entry: DeepReadonly<PokemonBoxEntryV1>): Indiv
     nature: entry.planner?.expGainNature ?? entry.derived?.expGainNature ?? "normal",
     label: entry.label,
     pokedexId,
-    pokemonType: pokedexId ? getPokemonType(pokedexId) : undefined,
+    pokemonType: pokedexId ? getPokemonType(pokedexId, entry.derived?.form) : undefined,
   };
 }
 

@@ -1,5 +1,5 @@
 import { CANDY_VALUES } from "../domain/level-planner/constants";
-import type { CandySupplyBreakdown, PokemonPlanLine } from "../domain/level-planner/types";
+import type { CandySupplyBreakdown, PokemonPlanLine, PokemonPlanResult } from "../domain/level-planner/types";
 
 export function supplyValue(supply: CandySupplyBreakdown): number {
   return supply.species
@@ -12,6 +12,12 @@ export function supplyValue(supply: CandySupplyBreakdown): number {
 
 export function lineSurplus(line: PokemonPlanLine): number {
   return Math.max(0, line.surplusCandyValue, supplyValue(line.candySupply) - line.totalCandyUnitsUsed);
+}
+
+/** 配分の評価値はそのままに、到達可能行の表示だけを分ける。 */
+export function candyRemainder(result: PokemonPlanResult) {
+  const carryover = result.shardCarryover ?? 0;
+  return { surplus: lineSurplus(result.reachableLine) - carryover, carryover };
 }
 
 /**

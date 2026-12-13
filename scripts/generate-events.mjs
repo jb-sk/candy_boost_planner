@@ -47,7 +47,7 @@ const DEFAULT_OVERRIDES = path.join(__dirname, "events-overrides.json");
 const CACHE_DIR = path.join(ROOT, "_local/wiki-cache/events");
 
 /** Wikiへの連続アクセスは 429 を返すため、1件ごとに待つ */
-const REQUEST_INTERVAL_MS = 2000;
+const REQUEST_INTERVAL_MS = 10000;
 const MAX_RETRY = 6;
 
 function parseArgs(argv) {
@@ -93,6 +93,10 @@ async function fetchHtml(url, { noCache }) {
       return html;
     }
     if (res.status === 429 || res.status >= 500) {
+      // 最後の試行で失敗したら、次が無いので待たずに打ち切る
+      if (attempt === MAX_RETRY - 1) {
+        throw new Error(`Gave up after ${MAX_RETRY} attempts (last status ${res.status}): ${url}`);
+      }
       const retryAfter = Number(res.headers.get("retry-after"));
       const wait = Number.isFinite(retryAfter) && retryAfter > 0 ? retryAfter * 1000 : backoff;
       console.error(`  [retry ${res.status}] wait ${wait}ms — ${decodeURIComponent(url)}`);

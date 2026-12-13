@@ -1,13 +1,14 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { nextTick, ref } from "vue";
 import type { Composer } from "vue-i18n";
-import type { CalcRow, CalcStore } from "./useCalcStore";
+import { useCalcStore, type CalcRow, type CalcStore } from "./useCalcStore";
+import { useHistory } from "./useHistory";
 import { useCandyStore } from "./useCandyStore";
 import { expToNextLevel, type Individual } from "../domain/individual";
 import { calcExpAndCandy } from "../domain/pokesleep/exp";
-import { cancelPersist } from "../persistence/deferredPersist";
+import { cancelPersist, flushPersist } from "../persistence/deferredPersist";
 import { MAX_CALC_ROWS_PER_SLOT } from "../persistence/calc";
-import { addBoxRow, createCalcStore, fakeIndividualsOf, setBoxIndividual } from "../../tests/helpers/fakeIndividuals";
+import { addBoxRow, createCalcStore, createFakeIndividuals, fakeIndividualsOf, setBoxIndividual } from "../../tests/helpers/fakeIndividuals";
 
 const t = ((key: string) => key) as unknown as Composer["t"];
 
@@ -222,6 +223,29 @@ describe("syncRowsWithIndividuals", () => {
   afterEach(() => {
     candyStore.restoreInventory(originalInventory);
     cancelPersist();
+  });
+
+  it("起動時に旧版のタイプを訂正しても、睡眠目標に届いた行の目標EXPを増やさない", async () => {
+    const store = makeStore();
+    const title = "パンプジン(おおだま)";
+    addBoxRow(store, {
+      boxId: "pumpkin", title, pokedexId: 711, pokemonType: "unknown",
+      srcLevel: 10, dstLevelDefault: 10, expType: 600, nature: "normal", sleepHours: 1900,
+    });
+    const id = store.rows.value[0]!.id;
+    store.onRowBoostCandy(id, "40");
+    store.setRowSleepTarget(id, 2000);
+    store.setRowSleepHours(id, 2000);
+    await nextTick();
+    flushPersist();
+
+    const history = useHistory();
+    const individuals = createFakeIndividuals(history);
+    individuals.set("pumpkin", { label: title, pokedexId: 711, pokemonType: "Ghost", sleepHours: 2000 });
+    const restored = useCalcStore({ locale: ref("ja"), t, history, individuals });
+    const row = restored.rows.value[0]!;
+    expect(row).toMatchObject({ id, pokemonType: "Ghost", dstLevel: 17, boostOrExpAdjustment: 40 });
+    expect(row.dstExpInLevel ?? 0).toBe(0);
   });
 
   it("ボックス側の編集は、表示中スロットの行へすぐ届く。計算機側の編集と同じ結果になる", () => {
