@@ -10,6 +10,7 @@ export type ExportImageStyle = {
   paper: string;
   ink: string;
   muted: string;
+  pieCenterLabel: string;
   accent: string;
   /** 線・淡い下地に使うアクセント（--accent-rgb）。文字用の --accent と分けるテーマがある。 */
   accentTint: string;
@@ -47,6 +48,7 @@ export const FALLBACK_STYLE: ExportImageStyle = {
   paper: "#ffffff",
   ink: "#1e293b",
   muted: "#64748b",
+  pieCenterLabel: "#64748b",
   accent: "#10b981",
   accentTint: "rgb(16, 185, 129)",
   highlight: "#10b981",
@@ -122,6 +124,7 @@ export function readExportImageStyle(el: Element): ExportImageStyle {
     paper: color("--paper", FALLBACK_STYLE.paper),
     ink,
     muted,
+    pieCenterLabel: color("--pie-center-label", muted),
     accent,
     accentTint: rgbaFromTriple(prop("--accent-rgb"), 1, accent),
     highlight,

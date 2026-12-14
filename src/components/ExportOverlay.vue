@@ -179,8 +179,14 @@
                 <text
                   class="exportPie__centerValue"
                   :x="PIE_CX"
-                  :y="PIE_CY + PIE_CENTER_VALUE_OFFSET_Y"
-                >{{ fmtNum(universalCandyCount) }}</text>
+                  :y="PIE_CY - 4"
+                  :font-size="pieValueSize(pieValue)"
+                >{{ pieValue }}</text>
+                <text
+                  class="exportPie__centerLabel"
+                  :x="PIE_CX"
+                  :y="PIE_CY + 20"
+                >{{ t("calc.export.candyEquivalent") }}</text>
               </svg>
 
               <!-- Legend -->
@@ -240,7 +246,7 @@ import {
   buildExportPieGeometry,
   buildExportImageModel,
   buildStatCards,
-  countUniversalCandyItems,
+  totalUniversalValue,
   type ExportImageSource,
   type ExportImageTranslate,
 } from "../export/exportImageModel";
@@ -255,7 +261,7 @@ import {
 } from "../export/exportTable";
 import {
   EXPORT_FONT_WEIGHT_VALUES,
-  PIE_CENTER_VALUE_OFFSET_Y,
+  pieValueSize,
   PIE_HOLE_RATIO,
   levelColumnWidth,
   SLEEP_MARK,
@@ -432,7 +438,7 @@ const PIE_FULL_CIRCLE_PATH = [
   "Z",
 ].join(" ");
 
-const universalCandyCount = computed(() => countUniversalCandyItems(props.universalCandyUsedTotal));
+const pieValue = computed(() => fmtNum(totalUniversalValue(props.universalCandyRanking)));
 
 type PieSlice = {
   id: string;

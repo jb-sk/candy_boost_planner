@@ -66,8 +66,6 @@ type Ctx = CanvasRenderingContext2D;
 
 const HALF_PI = Math.PI / 2;
 const TAU = Math.PI * 2;
-/** Canvas の middle baseline では追加の上下補正は不要。 */
-const PIE_IMAGE_CENTER_VALUE_OFFSET_Y = 0;
 
 const CARD_PAD_X = 16;
 const CARD_LABEL_BASELINE_FROM_TOP = 24;
@@ -535,12 +533,14 @@ function drawRanking(ctx: Ctx, model: ExportImageModel, layout: ExportImageLayou
     ctx,
     model.pie.centerValue,
     rk.pieCX,
-    rk.pieCY + PIE_IMAGE_CENTER_VALUE_OFFSET_Y,
+    rk.pieCY - 5,
     layout.fonts.pieCenterValue,
     style.ink,
     "center",
     "middle",
   );
+
+  drawText(ctx, model.pie.centerLabel, rk.pieCX, rk.pieCY + 17, layout.fonts.pieCenterLabel, style.pieCenterLabel, "center", "middle");
 
   // legend
   const legendX = rankingContentX + PIE_D + PIE_LEGEND_GAP;

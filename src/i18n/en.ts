@@ -568,6 +568,7 @@ export const en = {
       labelUni: "Handy",
       totalUniversalS: "Handy Candy S",
       totalUniversalM: "Handy Candy M",
+      candyEquivalent: "In Candy",
       totalUniversalL: "Handy Candy L",
     },
   },

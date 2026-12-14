@@ -68,8 +68,10 @@ export const PIE_MARGIN_TOP = 12;
 export const PIE_D = 144;
 /** ドーナツの外半径に対する穴の半径比。SVG と Canvas で共有する。 */
 export const PIE_HOLE_RATIO = 0.56;
-/** フォントの見た目上の重心を補正する中央数値の下方向オフセット。 */
-export const PIE_CENTER_VALUE_OFFSET_Y = 2;
+/** SVG の半径 80 を基準に、桁区切りを含めて中央の数字を収める。 */
+export function pieValueSize(value: string): number {
+  return Math.min(28, 120 / Math.max(1, value.length));
+}
 export const PIE_LEGEND_GAP = 24;
 export const LEGEND_SWATCH = 14;
 export const LEGEND_SWATCH_GAP = 8;
@@ -102,6 +104,7 @@ export type ExportFonts = {
   legendPct: string;
   legendDetail: string;
   pieCenterValue: string;
+  pieCenterLabel: string;
 };
 
 function fontString(weight: number, size: number, family: string): string {
@@ -118,7 +121,7 @@ export const EXPORT_FONT_WEIGHTS = {
 
 export const EXPORT_FONT_WEIGHT_VALUES = Object.values(EXPORT_FONT_WEIGHTS);
 
-export function buildFonts(style: ExportImageStyle): ExportFonts {
+export function buildFonts(style: ExportImageStyle, pieValue = ""): ExportFonts {
   const body = style.bodyFontFamily;
   const head = style.headingFontFamily;
   const weight = EXPORT_FONT_WEIGHTS;
@@ -142,7 +145,8 @@ export function buildFonts(style: ExportImageStyle): ExportFonts {
     legendName: fontString(weight.strong, 17, body),
     legendPct: fontString(weight.strong, 18, head),
     legendDetail: fontString(weight.regular, 15, body),
-    pieCenterValue: fontString(weight.emphasis, 25, head),
+    pieCenterValue: fontString(weight.emphasis, pieValueSize(pieValue) * PIE_D / 160, head),
+    pieCenterLabel: fontString(weight.strong, 12, body),
   };
 }
 
@@ -461,7 +465,7 @@ export function computeExportImageLayout(
 ): ExportImageLayout {
   const contentX = PAD_X;
   const contentWidth = LOGICAL_WIDTH - PAD_X * 2;
-  const fonts = buildFonts(style);
+  const fonts = buildFonts(style, model.pie?.centerValue);
 
   const columns = layoutColumns(
     model.columns,

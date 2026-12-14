@@ -687,9 +687,11 @@
   gap: 12px;
 }
 
+/* 左右の余白を8pxずつ円に使い、凡例の位置を保つ。 */
 .exportPie__svg {
-  width: 104px;
-  height: 104px;
+  width: 120px;
+  height: 120px;
+  margin: 0 -8px;
   flex-shrink: 0;
 }
 
@@ -707,14 +709,21 @@
   fill: var(--paper);
 }
 
-.exportPie__centerValue {
+.exportPie__centerValue,
+.exportPie__centerLabel {
   text-anchor: middle;
   dominant-baseline: middle;
   pointer-events: none;
   fill: var(--ink);
   font-family: var(--font-heading);
-  font-size: 28px;
   font-weight: var(--export-font-weight-emphasis);
+}
+
+.exportPie__centerLabel {
+  fill: var(--pie-center-label, var(--muted));
+  /* SVGを104pxから拡大してもラベルの実寸は保つ。 */
+  font-size: calc(14px * 104 / 120);
+  font-weight: var(--export-font-weight-strong);
 }
 
 .exportPie__legend {
@@ -1063,6 +1072,11 @@
   .exportPie__svg {
     width: 160px;
     height: 160px;
+    margin: 0;
+  }
+
+  .exportPie__centerLabel {
+    font-size: 14px;
   }
 
   .exportPie__legend {
