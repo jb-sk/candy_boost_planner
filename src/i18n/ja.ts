@@ -585,6 +585,7 @@ export const ja = {
       labelUni: "万能",
       totalUniversalS: "万能アメS",
       totalUniversalM: "万能アメM",
+      candyEquivalent: "アメ換算",
       totalUniversalL: "万能アメL",
     },
   },

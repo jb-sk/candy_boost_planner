@@ -39,8 +39,9 @@ export type ExportImageTotals = {
 
 export type ExportUniversalCandyUsed = { s: number; m: number; l: number };
 
-export function countUniversalCandyItems(used: ExportUniversalCandyUsed): number {
-  return used.s + used.m + used.l;
+/** 中央のアメ換算値と円グラフの割合に同じ合計を使う。 */
+export function totalUniversalValue(items: ExportImageRankingItem[]): number {
+  return items.reduce((sum, item) => sum + item.universalValue, 0);
 }
 
 export type ExportImageRankingItem = {
@@ -147,6 +148,7 @@ export type ExportPie = {
   title: string;
   totalLabels: string[];
   centerValue: string;
+  centerLabel: string;
   slices: ExportPieSlice[];
 };
 
@@ -180,7 +182,7 @@ const TAU = Math.PI * 2;
 export function buildExportPieGeometry(
   items: ExportImageRankingItem[],
 ): ExportPieGeometrySlice[] {
-  const total = items.reduce((sum, item) => sum + item.universalValue, 0);
+  const total = totalUniversalValue(items);
   if (items.length === 0 || total <= 0) return [];
   if (items.length === 1) {
     return [{
@@ -357,7 +359,8 @@ function buildPie(
   return {
     title: t("calc.export.rankingTotal"),
     totalLabels,
-    centerValue: fmt(countUniversalCandyItems(used)),
+    centerValue: fmt(totalUniversalValue(source.universalCandyRanking)),
+    centerLabel: t("calc.export.candyEquivalent"),
     slices,
   };
 }

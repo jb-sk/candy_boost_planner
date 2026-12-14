@@ -262,7 +262,7 @@ describe("buildExportImageModel — pie", () => {
     const model = buildExportImageModel(
       makeSource({
         universalCandyRanking: [
-          rankingItem({ id: "a", pokemonName: "ゴローニャ", universalValue: 475, uniSUsed: 475, typeMUsed: 3 }),
+          rankingItem({ id: "a", pokemonName: "ゴローニャ", universalValue: 1425, uniSUsed: 475, typeMUsed: 3 }),
         ],
         universalCandyUsedTotal: { s: 475, m: 0, l: 0 },
       }),
@@ -278,17 +278,18 @@ describe("buildExportImageModel — pie", () => {
     expect(slices[0].typeDetail).toBe("calc.export.labelType M3");
     expect(model.pie!.totalLabels[0]).toContain("calc.export.totalUniversalS");
     expect(model.pie!.totalLabels[0]).toContain("475");
-    expect(model.pie!.centerValue).toBe("475");
+    expect(model.pie!.centerValue).toBe("1,425");
+    expect(model.pie!.centerLabel).toBe("calc.export.candyEquivalent");
   });
 
   it("複数スライスは連続し最後の endAngle は厳密に 2π、合計角も 2π", () => {
     const model = buildExportImageModel(
       makeSource({
         universalCandyRanking: [
-          rankingItem({ id: "a", pokemonName: "A", universalValue: 3, uniSUsed: 3 }),
-          rankingItem({ id: "b", pokemonName: "B", universalValue: 1, uniMUsed: 1 }),
+          rankingItem({ id: "a", pokemonName: "A", universalValue: 300, uniLUsed: 3 }),
+          rankingItem({ id: "b", pokemonName: "B", universalValue: 100, uniMUsed: 5 }),
         ],
-        universalCandyUsedTotal: { s: 3, m: 1, l: 0 },
+        universalCandyUsedTotal: { s: 0, m: 5, l: 3 },
       }),
       jaPresentation(),
     );
@@ -307,7 +308,7 @@ describe("buildExportImageModel — pie", () => {
     // 表示 %（75 / 25）
     expect(slices[0].displayPct).toBe(75);
     expect(slices[1].displayPct).toBe(25);
-    expect(model.pie!.centerValue).toBe("4");
+    expect(model.pie!.centerValue).toBe("400");
   });
 
   it("8 スライス超で colorIndex が 8 で循環する", () => {

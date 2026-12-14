@@ -766,6 +766,8 @@ test.describe('05-export G. 計算機との整合性検証', () => {
     // ランキング合計の確認
     const totalText = await exportPanel.getRankingTotalText();
     expect(totalText).toContain('475');
+    await expect(page.locator('.exportPie__centerValue')).toHaveText('1,425');
+    await expect(page.locator('.exportPie__centerLabel')).toHaveText('アメ換算');
 
     // ゴローニャの行を確認
     const golemItem = exportPanel.getRankingItemByName('ゴローニャ');
