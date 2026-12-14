@@ -155,9 +155,10 @@
         v-if="raiseReport !== null"
         :options="raiseReport.options"
         :selected="raiseReport.selected"
-        :pending="raiseReport.pending"
+        :pending="raiseReport.pending !== null"
         :fmt="calc.fmtNum"
         @select="selectRaiseOption"
+        @tradeoff="selectTradeoff"
         @close="closeRaiseReport"
         @cancel="cancelRaiseReport"
       />
@@ -383,7 +384,12 @@ const raiseButtonRef = ref<HTMLButtonElement | null>(null);
  * `pending` は残りの節約するもの（かけら節約）を裏で求めている間。小窓を出している間だけ null でない
  */
 // 変更なしの案は下書きと行の参照を共有する。タブ切替でもその参照を保つ。
-const raiseReport = shallowRef<{ options: readonly RaiseOption[]; selected: number; version: number; pending: boolean } | null>(null);
+const raiseReport = shallowRef<{
+  options: readonly RaiseOption[];
+  selected: number;
+  version: number;
+  pending: Extract<FineTuneRaiseResult, { kind: "raised" }>["more"];
+} | null>(null);
 
 /** タブで別の通りを選んだ。下書きもその結果に替える（元に戻すは1件のまま） */
 function selectRaiseOption(index: number): void {
@@ -392,6 +398,20 @@ function selectRaiseOption(index: number): void {
   if (view === null || option === undefined || index === view.selected) return;
   const version = fineTune.selectRaiseOption(option, view.version);
   if (version !== null) raiseReport.value = { ...view, selected: index, version };
+}
+
+function selectTradeoff(index: number): void {
+  const view = raiseReport.value;
+  if (!view) return;
+  const slider = view.options[view.selected]?.tradeoff;
+  if (!slider || index === slider.index) return;
+  const option = slider.select(index);
+  if (!option) return;
+  const version = fineTune.selectRaiseOption(option, view.version);
+  if (version === null) return;
+  const options = view.options.slice();
+  options[view.selected] = option;
+  raiseReport.value = { ...view, options, version };
 }
 
 /** 小窓を閉じ、フォーカスを「最適化」へ戻す（求めている間はボタンが無効で、フォーカスが外れているため） */
@@ -449,14 +469,22 @@ async function raise(): Promise<void> {
   if (result.kind === "raised") {
     selected.value = null;
     const more = result.more;
-    const view = { options: result.options, selected: result.selected, version: result.version, pending: more !== null };
+    const view = { options: result.options, selected: result.selected, version: result.version, pending: more };
     raiseReport.value = view;
     // かけら節約を求め終えたら、結果が違えばタブを押せるようにし、同じ（・止めた・失敗した）ならタブを消す。
     // その間に小窓を閉じた・押し直したなら何もしない。はじめに両方とも求めた（アメ節約で伸びなかった）なら待たない
     if (more === null) return;
     void more.then((options) => {
-      if (raiseReport.value?.version !== view.version || !raiseReport.value.pending) return;
-      raiseReport.value = { ...raiseReport.value, options: options ?? raiseReport.value.options, pending: false };
+      const current = raiseReport.value;
+      if (current?.pending !== more) return;
+      // 裏の計算中にスライダーを動かした場合は、その位置を維持して後続タブだけを受け取る。
+      const updated = options?.slice() ?? current.options.slice();
+      if (current.version !== view.version) {
+        const chosen = current.options[current.selected]!;
+        updated[current.selected] = options?.[0]?.report.timedOut
+          ? { ...chosen, report: { ...chosen.report, timedOut: true } } : chosen;
+      }
+      raiseReport.value = { ...current, options: updated, pending: null };
     });
     return;
   }

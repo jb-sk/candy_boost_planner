@@ -397,7 +397,11 @@ export function useFineTune(calc: CalcStore, options: UseFineTuneOptions) {
     const run = { stopped: false };
     raiseMoreRun = run;
     try {
-      const out = await raiseLevels({ ...input, savings: rest, isCancelled: () => disposed || run.stopped || state.value?.version !== version });
+      const out = await raiseLevels({
+        ...input, savings: rest,
+        isCancelled: () => disposed || run.stopped
+          || (state.value?.version !== version && (!first[0]?.tradeoff || state.value?.version !== raiseStart?.version)),
+      });
       if (out.kind === "unchanged" && out.timedOut) {
         return first.map(option => ({ ...option, report: { ...option.report, timedOut: true } }));
       }
@@ -457,6 +461,7 @@ export function useFineTune(calc: CalcStore, options: UseFineTuneOptions) {
       };
       const out = await raiseLevels({
         ...input,
+        includeTradeoffs: true,
         untilRaised: true,
         isCancelled: () => disposed || run.stopped || state.value?.version !== fromVersion,
         onInitialResult: (result) => adoptResult(s, result),
@@ -464,7 +469,8 @@ export function useFineTune(calc: CalcStore, options: UseFineTuneOptions) {
       if (run.stopped) return { kind: "cancelled" };
       if (out.kind !== "raised") return out;
       // タブの順はアメ、かけらのまま。片方だけに変更があれば、その案を開く。
-      const selected = Math.max(0, out.options.findIndex(option => option.report.rows.length > 0));
+      const selected = Math.max(0, out.options.findIndex(option =>
+        option.tradeoff || option.report.rows.length > 0 || option.rows[0]?.optimizedCandyPlan !== s.rows[0]?.optimizedCandyPlan));
       const first = out.options[selected];
       if (first === undefined) return { kind: "cancelled" };
       const previousHistory = history.value;
@@ -474,7 +480,7 @@ export function useFineTune(calc: CalcStore, options: UseFineTuneOptions) {
       const version = reduced.state.version;
       raiseStart = { state: s, history: previousHistory, version, changed: reduced.state !== s };
       // アメ節約だけ先に出したときに限り、かけら節約を裏で求める。
-      const rest = out.options.length === 1 && first.savings[0] === "candy" ? RAISE_SAVINGS.slice(1) : [];
+      const rest = out.options.length === 1 && first.savings[0] === "candy" && first.report.lead ? RAISE_SAVINGS.slice(1) : [];
       return { kind: "raised", options: out.options, selected, version, more: rest.length > 0 ? raiseMore(input, out.options, rest, version) : null };
     } catch (error) {
       if (disposed || run.stopped) return { kind: "cancelled" };

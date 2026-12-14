@@ -319,6 +319,7 @@ function validateRow(value: unknown, path: string, sourceSchemaVersion: 1 | 2 | 
     boostReachLevel: numberAt(row.boostReachLevel, `${path}.boostReachLevel`, srcLevel, MAX_LEVEL),
     boostOrExpAdjustment,
     boostMinimizeRow,
+    ...(row.optimizedCandyPlan !== undefined ? { optimizedCandyPlan: stringAt(row.optimizedCandyPlan, `${path}.optimizedCandyPlan`) } : {}),
     boostReachAuto: row.boostReachAuto === undefined ? true : booleanAt(row.boostReachAuto, `${path}.boostReachAuto`),
     candyTarget,
     sleepHours: optionalNumber(row.sleepHours, `${path}.sleepHours`, 0),

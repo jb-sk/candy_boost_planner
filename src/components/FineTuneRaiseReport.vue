@@ -6,6 +6,7 @@
     @mousedown.capture="overlay.onMouseDown"
     @mouseup.capture="overlay.onMouseUp"
     @click.self="overlay.onClick"
+    @keydown.tab="closeHint"
   >
     <div
       ref="rootRef"
@@ -15,6 +16,8 @@
       :aria-labelledby="titleId"
       tabindex="-1"
       data-testid="fine-tune-raise-report"
+      @click="closeHint"
+      @scroll.capture="onHintScroll"
     >
       <!-- 全員達成時と、アメ節約・かけら節約で結果が違うときにタブを出す。選ぶと下書きもその結果に替わる（元に戻すは1件のまま）。
            かけら節約を裏で求めている間は、押せない「計算中」のタブを出しておき、同じ結果なら消す -->
@@ -60,16 +63,67 @@
         :role="tabbed ? 'tabpanel' : undefined"
         :aria-labelledby="tabbed ? `${tabId}-${selected}` : undefined"
       >
-        <p :id="titleId" class="fineTuneReport__title">
+        <p :id="titleId" class="fineTuneReport__title" :class="{ 'fineTuneReport__title--tradeoff': slider }">
           <svg class="fineTuneReport__icon" aria-hidden="true" viewBox="0 0 16 16" width="16" height="16"><path :d="SPARKLE_PATH" fill="currentColor"/></svg>
           <span data-testid="fine-tune-raise-report-title">{{ title }}</span>
+          <span v-if="slider" class="fineTuneReport__position" aria-hidden="true"
+            :style="{ minWidth: (fmt(slider.count).length * 2 + 3) + 'ch' }">{{ positionText }}</span>
         </p>
         <p v-if="report.timedOut && report.rows.length" role="status">{{ t("calc.fineTune.raiseReport.timedOut") }}</p>
-        <!-- 列の見出しは1回だけ。どの行も同じ列に値を置き、縦に見比べられるようにする。スマホ幅は名前を1段目、値を2段目に置く -->
+        <div v-if="slider && comparison" class="fineTuneReport__tradeoff" data-testid="fine-tune-tradeoff">
+          <div class="fineTuneReport__balances">
+            <div class="fineTuneReport__balanceMarks" aria-hidden="true">
+              <span :title="t('calc.fineTune.raiseReport.universalEquivalent')">
+                <svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor">
+                  <g transform="rotate(-34 12 12)">
+                    <path d="M6 9 2 6.5Q.5 6 1 8l.8 4L1 16q-.5 2 1 1.5L6 15M18 9l4-2.5q1.5-.5 1 1.5l-.8 4 .8 4q.5 2-1 1.5L18 15"/>
+                    <circle cx="12" cy="12" r="6.5"/>
+                  </g>
+                </svg>
+              </span>
+              <span :title="t('calc.fineTune.summary.shardsRemaining')">
+                <svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor">
+                  <path d="M14.7 2.5C16.2 10.3 16.4 10.6 23 13c-6.6 2.1-7 2.8-8.3 10.4C13 15.9 12.4 15 6.3 13c6.1-2 6.7-2.8 8.4-10.5ZM5.4.5C6.2 4.2 6.3 4.6 10 6c-3.7 1.2-3.8 1.7-4.6 5.4C4.5 7.7 4.4 7.2.7 6 4.4 4.6 4.5 4.2 5.4.5ZM4.3 15q.7 3.3 3.6 4-2.9.8-3.6 4-.8-3.2-3.6-4 2.8-.7 3.6-4Z"/>
+                </svg>
+              </span>
+            </div>
+            <button type="button" :title="t('calc.fineTune.raiseReport.maxCandy')"
+              :aria-label="t('calc.fineTune.raiseReport.preferCandy') + ' ' + comparison.left.description" @click="emit('tradeoff', 0)">
+              <span>{{ t("calc.fineTune.raiseReport.preferCandy") }}</span>
+              <strong>{{ comparison.left.candy }}</strong>
+              <strong>{{ comparison.left.shards }}</strong>
+            </button>
+            <div class="fineTuneReport__selectedBalance" :title="comparison.current.description">
+              <span>{{ t("calc.fineTune.raiseReport.selected") }}</span>
+              <strong>{{ comparison.current.candy }}</strong>
+              <strong>{{ comparison.current.shards }}</strong>
+            </div>
+            <button type="button" :title="t('calc.fineTune.raiseReport.maxShards')"
+              :aria-label="t('calc.fineTune.raiseReport.preferShards') + ' ' + comparison.right.description" @click="emit('tradeoff', slider.count - 1)">
+              <span>{{ t("calc.fineTune.raiseReport.preferShards") }}</span>
+              <strong>{{ comparison.right.candy }}</strong>
+              <strong>{{ comparison.right.shards }}</strong>
+            </button>
+          </div>
+          <div class="fineTuneReport__range">
+            <button type="button" :disabled="slider.index === 0" :aria-label="t('calc.fineTune.raiseReport.keepMoreCandy')"
+              @click="emit('tradeoff', slider.index - 1)">
+              <svg aria-hidden="true" viewBox="0 0 20 20" width="18" height="18"><path d="m12.5 5-5 5 5 5"/></svg>
+            </button>
+            <input type="range" min="0" :max="slider.count - 1" step="1" :value="slider.index"
+              :aria-label="t('calc.fineTune.raiseReport.tradeoff')" :aria-valuetext="positionText + '  ' + comparison.current.description"
+              @input="onSlide">
+            <button type="button" :disabled="slider.index === slider.count - 1" :aria-label="t('calc.fineTune.raiseReport.keepMoreShards')"
+              @click="emit('tradeoff', slider.index + 1)">
+              <svg aria-hidden="true" viewBox="0 0 20 20" width="18" height="18"><path d="m7.5 5 5 5-5 5"/></svg>
+            </button>
+          </div>
+        </div>
+        <!-- スマホ幅ではあとEXPを到達Lvのチップに移し、名前も含めて1行に収める。 -->
         <div v-if="rows.length > 0" class="fineTuneReport__table" role="table" :aria-labelledby="titleId">
           <div class="fineTuneReport__head" role="row">
             <span class="fineTuneReport__h fineTuneReport__h--name" role="columnheader">{{ t("calc.fineTune.col.pokemon") }}</span>
-            <span v-for="col in columns" :key="col.key" class="fineTuneReport__h" role="columnheader">{{ col.label }}</span>
+            <span v-for="col in columns" :key="col.key" class="fineTuneReport__h" role="columnheader" :data-item="col.key">{{ col.label }}</span>
           </div>
           <div
             v-for="row in rows"
@@ -82,7 +136,7 @@
             :data-level="row.level.dir"
             :data-reach="row.reach"
           >
-            <span class="fineTuneReport__name" role="rowheader">{{ row.name }}</span>
+            <span class="fineTuneReport__name" role="rowheader" :title="row.name">{{ row.name }}</span>
             <span
               class="fineTuneReport__cell"
               role="cell"
@@ -90,11 +144,12 @@
               data-item="level"
               :data-changed="String(row.level.dir !== 'same')"
             >
-              <template v-if="row.level.dir !== 'same'">
-                <span class="fineTuneReport__before">{{ row.level.before }}</span><span class="fineTuneReport__arrow"> → </span><span class="fineTuneReport__after" :class="{ 'fineTuneReport__after--down': row.level.dir === 'down' }">{{ row.level.after }}</span>
-              </template>
-              <!-- 変わらない行も到達Lvを出す（下がっていないことが分かるように）。薄く出す -->
-              <span v-else class="fineTuneReport__same">{{ row.level.after }}</span>
+              <component :is="compact ? 'button' : 'span'" v-bind="compact ? levelButton(row) : {}">
+                <template v-if="row.level.dir !== 'same'">
+                  <span class="fineTuneReport__before">{{ row.level.before }}</span><span class="fineTuneReport__arrow"> → </span><span class="fineTuneReport__after" :class="{ 'fineTuneReport__after--down': row.level.dir === 'down' }">{{ row.level.after }}</span>
+                </template>
+                <span v-else class="fineTuneReport__same">{{ row.level.after }}</span>
+              </component>
             </span>
             <!-- あとEXP（次のLvまで。操作パネルの「到達Lv 63（あとEXP 358）」と同じ）。後の値の色は到達点の向きで決める。
                  到達Lvが変わった行は後の値だけ（違うLvのあとEXPどうしは比べられない）。Lvが同じ行だけ「前 → 後」 -->
@@ -136,6 +191,13 @@
           <p v-if="report.carryover" class="fineTuneReport__carryoverNote">{{ t("calc.candy.carryoverNote") }}</p>
         </div>
       </div>
+      <Teleport to="body">
+        <div v-if="expHint" :id="hintId" ref="hintRef" class="fineTuneReport__expHint" role="tooltip"
+          :style="{ left: expHint.left + 'px', top: expHint.top + 'px' }" @click="closeHint">
+          <div>{{ expHint.name }}</div>
+          <strong>{{ expHint.text }}</strong>
+        </div>
+      </Teleport>
       <!-- OK のときだけ選択中の結果を下書きに残す -->
       <div class="fineTuneReport__actions">
         <button
@@ -157,17 +219,20 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref, useId } from "vue";
+import { computed, nextTick, onMounted, onUnmounted, ref, useId, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { raiseHeadline, type BeforeAfter, type RaiseOption } from "../domain/fine-tune/raise";
+import { universalValue } from "../domain/fine-tune/candyTradeoffs";
+import { maxLevel } from "../domain/pokesleep/tables";
 import type { UniversalCandyStock } from "../domain/level-planner/types";
 import { useFocusTrap } from "../composables/useFocusTrap";
+import { placeNearAnchor } from "../utils/anchoredPlacement";
 import { createOverlayClickGuard, deltaText, SPARKLE_PATH } from "../utils/fineTuneView";
 
 /**
  * 「最適化」で伸びたときの小窓。見出しは「〇〇の到達Lvが上がりました」（ほかにも上がった行があれば「〇〇など」）、
  * Lvの上がった行が無ければ「〇〇の経験値が増えました」（`raiseHeadline`）。
- * 変わった行ごとに、到達Lv・あとEXP（それぞれの列に前 → 後）と、伸ばす前からのアメブ・アメ合計・かけらの増減を
+ * 変わった行（スライダーでは全員）ごとに、到達Lv・あとEXP（それぞれの列に前 → 後）と、伸ばす前からのアメブ・アメ合計・かけらの増減を
  * 表の形（列の見出しは1回、どの行も同じ列）で出し、最後にアメブ残り・かけら残り・万能アメ残りの前 → 後と増減を出す。
  * 減った行が出した側、増えた行が受け取った側（誰の分が誰へ回ったかは、ソルバーが上から順に配るので決まらない）。
  * 増減の数字に良し悪しの色は付けない（かけらの増は費用、アメブの減は出した側で、行によって良し悪しが逆になる）。
@@ -188,16 +253,18 @@ const props = defineProps<{
 
 const emit = defineEmits<{
   (e: "select", index: number): void;
+  (e: "tradeoff", index: number): void;
   (e: "close"): void;
   (e: "cancel"): void;
 }>();
 
 const { t } = useI18n();
-const overlay = createOverlayClickGuard(() => emit("cancel"));
+const overlay = createOverlayClickGuard(() => expHint.value ? closeHint() : emit("cancel"));
 const id = useId();
 const titleId = `${id}-title`;
 const tabId = `${id}-tab`;
 const panelId = `${id}-panel`;
+const hintId = `${id}-exp-hint`;
 const rootRef = ref<HTMLElement | null>(null);
 const okRef = ref<HTMLButtonElement | null>(null);
 useFocusTrap(rootRef, { initialFocus: () => okRef.value });
@@ -206,6 +273,60 @@ useFocusTrap(rootRef, { initialFocus: () => okRef.value });
 const tabbed = computed(() => props.options.length > 1 || props.pending);
 
 const report = computed(() => (props.options[props.selected] ?? props.options[0]!).report);
+const wideScreen = window.matchMedia("(min-width: 680px)");
+const compact = ref(!wideScreen.matches);
+const hintRef = ref<HTMLElement | null>(null);
+const expHint = ref<{
+  rowId: string; name: string; text: string; left: number; top: number;
+  anchor: HTMLElement; anchorTop: number;
+} | null>(null);
+function closeHint() {
+  expHint.value = null;
+}
+function onHintScroll() {
+  // タップ直前の自動スクロールの通知が遅れて届くことがある。表示後に位置が変わったときだけ閉じる。
+  const hint = expHint.value;
+  if (hint && hint.anchor.getBoundingClientRect().top !== hint.anchorTop) closeHint();
+}
+function onHintEscape(event: KeyboardEvent) {
+  if (event.key !== "Escape" || !expHint.value) return;
+  event.stopPropagation();
+  closeHint();
+}
+function onResize() {
+  compact.value = !wideScreen.matches;
+  closeHint();
+}
+onMounted(() => {
+  window.addEventListener("resize", onResize);
+  // タップでボタンにフォーカスが残らなくても、親の window でのキャンセルより先にチップを閉じる。
+  document.addEventListener("keydown", onHintEscape);
+});
+onUnmounted(() => {
+  window.removeEventListener("resize", onResize);
+  document.removeEventListener("keydown", onHintEscape);
+});
+watch([report, tabbed], closeHint);
+const slider = computed(() => props.options[props.selected]?.tradeoff);
+const positionText = computed(() => slider.value ? `${props.fmt(slider.value.index + 1)} / ${props.fmt(slider.value.count)}` : "");
+// 探索済みの候補から両端と選択中の残数だけを読む。端の配分を適用し直す必要はない。
+const comparison = computed(() => {
+  const plan = slider.value;
+  if (!plan) return null;
+  const balanceAt = (index: number) => {
+    const balance = plan.balances[index]!;
+    const candy = props.fmt(universalValue(balance.universal));
+    const equivalent = t("calc.fineTune.raiseReport.candyEquivalent", { count: candy });
+    const shards = props.fmt(balance.shards);
+    const description = `${t("calc.fineTune.raiseReport.universalEquivalent")} ${equivalent}  ${t("calc.fineTune.summary.shardsRemaining")} ${shards}`;
+    return { candy, shards, description };
+  };
+  return { left: balanceAt(0), current: balanceAt(plan.index), right: balanceAt(plan.count - 1) };
+});
+
+function onSlide(event: Event) {
+  emit("tradeoff", Number((event.target as HTMLInputElement).value));
+}
 
 function savingLabel(option: RaiseOption): string {
   return option.savings[0] === "shards" ? t("calc.fineTune.raiseReport.savingShards") : t("calc.fineTune.raiseReport.savingCandy");
@@ -222,8 +343,13 @@ function onTabKeydown(event: KeyboardEvent): void {
 }
 
 const title = computed(() => {
+  if (slider.value) return t("calc.fineTune.raiseReport.balances");
   if (report.value.timedOut && report.value.rows.length === 0) return t("calc.fineTune.raiseReport.timeLimitReached");
   if (report.value.outsideGate) return t("calc.fineTune.raiseReport.outsideGate");
+  const universal = report.value.universalRemaining;
+  if (!report.value.rows.length && universalValue(universal.after) > universalValue(universal.before)) {
+    return t("calc.fineTune.raiseReport.savedUniversal");
+  }
   if (report.value.rows.length === 0) return t("calc.fineTune.raiseReport.noSavings");
   if (report.value.unchangedResource === "candy") return t("calc.fineTune.raiseReport.sameCandy");
   if (report.value.unchangedResource === "shards") return t("calc.fineTune.raiseReport.sameShards");
@@ -257,7 +383,9 @@ function delta(v: BeforeAfter<number>): string | null {
   return deltaText(v.before, v.after, props.fmt);
 }
 
-const rows = computed(() => report.value.rows.map((change) => {
+// スライダーを動かしても同じ位置で各行を見比べられるようにする。
+const displayedRows = computed(() => slider.value ? report.value.allRows : report.value.rows);
+const rows = computed(() => displayedRows.value.map((change) => {
   const { before, after } = change.level;
   const dir = after > before ? "up" : after < before ? "down" : "same";
   const deltas: { key: DeltaKey; text: string | null }[] = [
@@ -267,6 +395,32 @@ const rows = computed(() => report.value.rows.map((change) => {
   ];
   return { rowId: change.rowId, name: change.title, level: { before, after, dir }, expLeft: expLeftView(change.expLeft), reach: change.reach, deltas };
 }));
+
+/** スマホ幅の到達Lv。Lvが変わったときはPCの列と同じく後のあとEXPだけを出す。 */
+function levelButton(row: (typeof rows.value)[number]) {
+  const { rowId, name, level, expLeft } = row;
+  const expanded = expHint.value?.rowId === rowId;
+  const value = level.dir === "same" && expLeft.changed ? `${expLeft.before} → ${expLeft.after}` : expLeft.after;
+  const text = level.after >= maxLevel ? t("calc.fineTune.exclusion.maxLevel") : `${t("calc.fineTune.raiseReport.expLeft")} ${value ?? "—"}`;
+  const reached = level.dir === "same" ? level.after : `${level.before} → ${level.after}`;
+  return {
+    type: "button",
+    class: "fineTuneReport__levelButton",
+    "aria-expanded": expanded,
+    "aria-describedby": expanded ? hintId : undefined,
+    "aria-label": `${name} ${t("calc.fineTune.reach", { level: reached })} ${t("calc.fineTune.raiseReport.expLeft")}`,
+    async onClick(event: MouseEvent) {
+      event.stopPropagation();
+      if (expanded) return closeHint();
+      const anchor = event.currentTarget as HTMLElement;
+      expHint.value = { rowId, name, text, left: 0, top: 0, anchor, anchorTop: anchor.getBoundingClientRect().top };
+      await nextTick();
+      if (hintRef.value && expHint.value?.rowId === rowId) {
+        Object.assign(expHint.value, placeNearAnchor(anchor, hintRef.value));
+      }
+    },
+  };
+}
 
 /** 万能アメの S・M・L の個数（在庫の欄と同じ並び） */
 function universalText(v: UniversalCandyStock): string {
@@ -282,15 +436,15 @@ const remaining = computed(() => {
   const items: { key: string; label: string; before: string; after: string; delta: string }[] = [];
   const push = (key: string, label: string, value: BeforeAfter<number>) => {
     const delta = deltaText(value.before, value.after, props.fmt);
-    // 余り最小では同値でも両タブを比較できるようにする。
-    if (delta !== null || key === "surplus" || key === "carryover" || ((report.value.surplus || report.value.rows.length === 0) && (key === "candyUsed" || key === "shardsRemaining"))) {
+    // 配分を動かす間は集計の行数を固定する。余り最小では同値でも両タブを比較できるようにする。
+    if (slider.value || delta !== null || key === "surplus" || key === "carryover" || ((report.value.surplus || report.value.rows.length === 0) && (key === "candyUsed" || key === "shardsRemaining"))) {
       items.push({ key, label, before: props.fmt(value.before), after: props.fmt(value.after), delta: delta ?? "" });
     }
   };
   push("boostRemaining", t("calc.fineTune.summary.boostRemaining"), report.value.boostRemaining);
   push("shardsRemaining", t("calc.fineTune.summary.shardsRemaining"), report.value.shardsRemaining);
   const universal = report.value.universalRemaining;
-  if (universal.before.s !== universal.after.s || universal.before.m !== universal.after.m || universal.before.l !== universal.after.l) {
+  if (slider.value || universal.before.s !== universal.after.s || universal.before.m !== universal.after.m || universal.before.l !== universal.after.l) {
     items.push({
       key: "universalRemaining",
       label: t("calc.fineTune.raiseReport.universalRemaining"),
@@ -305,6 +459,22 @@ const remaining = computed(() => {
   return items;
 });
 
+// かけら・万能アメの桁数で集計の折り返しが変わらないようにする。
+// 候補一覧と最適化前の値は共通なので、配分を動かすたびに数え直さない。
+const balances = computed(() => slider.value?.balances);
+const shardsBefore = computed(() => report.value.shardsRemaining.before);
+const balanceWidths = computed(() => {
+  let shards = 0;
+  let universal = 0;
+  let delta = 0;
+  for (const balance of balances.value ?? []) {
+    shards = Math.max(shards, props.fmt(balance.shards).length);
+    universal = Math.max(universal, universalText(balance.universal).length);
+    delta = Math.max(delta, deltaText(shardsBefore.value, balance.shards, props.fmt)?.length ?? 0);
+  }
+  return { after: Math.max(universal, shards), delta };
+});
+
 /**
  * 残りの段の欄の幅（文字数。CSS で `ch` に直す）。どの行も、前の値・後の値・増減の札をいちばん長い行の幅にそろえる。
  * 幅は CSS で最小幅でなく決まった幅にし、1文字ぶん余らせる。字体によっては数字が等幅（`tabular-nums`）にならず、
@@ -314,8 +484,8 @@ const remainingWidths = computed(() => {
   const longest = (pick: (item: (typeof remaining.value)[number]) => string) => Math.max(0, ...remaining.value.map((item) => pick(item).length));
   return {
     "--rem-before": String(longest((item) => item.before)),
-    "--rem-after": String(longest((item) => item.after)),
-    "--rem-delta": String(longest((item) => item.delta)),
+    "--rem-after": String(Math.max(balanceWidths.value.after, longest((item) => item.after))),
+    "--rem-delta": String(Math.max(balanceWidths.value.delta, longest((item) => item.delta))),
   };
 });
 </script>
