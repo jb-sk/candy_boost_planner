@@ -40,6 +40,7 @@ import { CANDY_VALUES } from "../domain/level-planner/constants";
 import { pokemonResultsById } from "../domain/level-planner/resultIndex";
 import type { DebugExportContext, DebugExportNapRow, DebugExportSleepRow } from "../domain/level-planner/debugExport";
 import { buildPlannerInput as buildLevelPlannerInput, type PlannerInputRowDto } from "../domain/level-planner/buildPlannerInput";
+import { readSupply } from "../domain/level-planner/selectedSupply";
 import type { ItemCompareMode, LevelPlannerInput, LevelPlannerResult, PokemonPlanLine, PokemonPlanResult } from "../domain/level-planner/types";
 import { buildPlannerInputSignature } from "../domain/level-planner/signature";
 import { createPlannerRunner, loadPlannerFallbackModule } from "../workers/plannerRunner";
@@ -310,6 +311,7 @@ const SLOT_LOCAL_SCOPES: readonly CalcHistoryScope[] = [
 
 /** 行ごとの導出値。`rowsView` の元と同じ評価で求める。 */
 export type EvaluatedRow = {
+  sleepExp?: number;
   /** プランナーへ渡す実効アメブ（`rowsView` の `ui.boostCandyInput`）。 */
   effectiveBoost: number;
   /** アメブ目標Lv（`rowsView` の `ui.boostReachLevel`。保存された意図、個数を入れた行は個数が届くLv）。 */
@@ -3552,6 +3554,7 @@ export function useCalcStore(opts: {
       const effectiveBoost = views[i]!.ui.boostCandyInput;
       const ui = views[i]!.ui;
       byId.set(r.id, {
+        ...(r.sleepTargetHours !== undefined ? { sleepExp: rowSleepExp(r) } : {}),
         effectiveBoost,
         boostReachLevel: ui.boostReachLevel,
         boostReachLevelMax: ui.boostReachLevelMax,
@@ -4262,7 +4265,7 @@ export function useCalcStore(opts: {
       const { s, m, l } = settings.universalCandy;
       candyInventory.universal = { s: clampNonNegInt(s), m: clampNonNegInt(m), l: clampNonNegInt(l) };
     }
-    return buildLevelPlannerInput(views.map(row => plannerRowDtoOf(row, stock)), {
+    const input = buildLevelPlannerInput(views.map(row => plannerRowDtoOf(row, stock)), {
       candyInventory,
       dreamShards: settings?.totalShards !== undefined ? clampNonNegInt(settings.totalShards) : shardsCap.value,
       boost: {
@@ -4271,6 +4274,12 @@ export function useCalcStore(opts: {
       },
       itemCompareMode: itemCompareMode.value,
     });
+    const saved = views[0]?.optimizedCandyPlan;
+    if (input && saved) {
+      const supplies = readSupply(input, saved);
+      if (supplies) input.selectedSupply = supplies;
+    }
+    return input;
   }
 
   /**

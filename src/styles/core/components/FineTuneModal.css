@@ -41,6 +41,8 @@
   --ft-tint: rgba(var(--accent-rgb), 0.07);
   --ft-tint-strong: rgba(var(--accent-rgb), 0.15);
   --ft-control-border: rgba(var(--ink-rgb), 0.16);
+  --ft-candy-mark: var(--candy-pink, #ed799b);
+  --ft-shards-mark: #efa815;
   /* 切り替え（睡眠の選択肢）と刻みのボタンを並べる溝 */
   --ft-track: rgba(var(--ink-rgb), 0.07);
 }
@@ -1624,6 +1626,210 @@ button.fineTuneRow__cell {
   min-height: 0;
 }
 
+.fineTuneReport__position {
+  flex: none;
+  text-align: right;
+  align-self: center;
+  margin-left: auto;
+  padding-left: 6px;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.fineTuneReport__tradeoff {
+  flex: none;
+  margin: 0 0 6px;
+  font-variant-numeric: tabular-nums;
+}
+
+.fineTuneReport__range {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.fineTuneReport__tradeoff button {
+  -webkit-appearance: none;
+  appearance: none;
+  border: none;
+  background: transparent;
+  color: var(--accent-strong);
+  font: inherit;
+  padding: 0;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.fineTuneReport__balances {
+  --balance-row: 28px;
+  --balance-mark: 20px;
+  position: relative;
+  display: grid;
+  grid-template-columns: var(--balance-mark) minmax(0, 1fr) minmax(0, 1.12fr) minmax(0, 1fr);
+  padding-right: var(--balance-mark);
+  margin-bottom: 4px;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.5;
+  text-align: center;
+}
+
+/* 同じ資源の数字を横に追えるよう、印と区切り線は3列で共有する。 */
+.fineTuneReport__balances::after {
+  content: "";
+  position: absolute;
+  right: 0;
+  bottom: calc(4px + var(--balance-row));
+  left: 0;
+  height: 1px;
+  background: var(--ft-line);
+  pointer-events: none;
+}
+
+.fineTuneReport__balanceMarks {
+  align-self: end;
+  padding-bottom: 4px;
+}
+
+.fineTuneReport__balanceMarks span {
+  display: flex;
+  align-items: center;
+  height: var(--balance-row);
+  color: var(--ft-candy-mark);
+}
+
+.fineTuneReport__balanceMarks span:last-child { color: var(--ft-shards-mark); }
+.fineTuneReport__balanceMarks svg { width: var(--balance-mark); height: var(--balance-mark); }
+
+.fineTuneReport__balances button,
+.fineTuneReport__selectedBalance {
+  padding: 4px 0;
+  border-radius: var(--radius-lg);
+}
+
+.fineTuneReport__balances button { color: inherit; }
+.fineTuneReport__balances strong {
+  display: block;
+  font-size: 15px;
+  font-weight: 500;
+  line-height: var(--balance-row);
+  overflow-wrap: break-word;
+}
+
+.fineTuneReport__selectedBalance {
+  background: var(--ft-tint);
+  color: var(--accent-strong);
+  font-weight: 700;
+}
+
+.fineTuneReport__selectedBalance strong {
+  font-size: 17px;
+  font-weight: 700;
+}
+
+.fineTuneReport__range button {
+  flex: none;
+  width: 42px;
+  height: 42px;
+  border-radius: 50%;
+}
+
+.fineTuneReport__range button svg {
+  display: block;
+  box-sizing: border-box;
+  width: 32px;
+  height: 32px;
+  margin: auto;
+  padding: 5px;
+  border: 1px solid var(--ft-control-border);
+  border-radius: 50%;
+  background: var(--paper);
+  fill: none;
+  stroke: currentColor;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-width: 2.2;
+}
+
+.fineTuneReport__range button:disabled {
+  opacity: 0.38;
+  cursor: default;
+}
+
+@media (hover: hover) {
+  .fineTuneReport__balances button:hover { background: var(--ft-tint); }
+  .fineTuneReport__range button:enabled:hover svg { border-color: var(--accent); }
+}
+
+.fineTuneReport__range button:enabled:active svg {
+  background: var(--accent);
+  color: var(--btn-ink);
+}
+
+.fineTuneReport__range input {
+  -webkit-appearance: none;
+  appearance: none;
+  flex: 1;
+  min-width: 0;
+  height: 42px;
+  margin: 0 6px;
+  padding: 0;
+  border: none;
+  background: transparent;
+  cursor: pointer;
+}
+
+/* 両端がそれぞれの残数の最大値。進捗を示す片側の塗りは使わない。 */
+.fineTuneReport__range input::-webkit-slider-runnable-track {
+  height: 5px;
+  border-radius: 5px;
+  background: rgba(var(--accent-rgb), 0.32);
+}
+
+.fineTuneReport__range input::-moz-range-track {
+  height: 5px;
+  border-radius: 5px;
+  background: rgba(var(--accent-rgb), 0.32);
+}
+
+.fineTuneReport__range input::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  box-sizing: border-box;
+  width: 21px;
+  height: 21px;
+  margin-top: -8px;
+  border: 6px solid var(--accent);
+  border-radius: 50%;
+  background: var(--paper);
+}
+
+.fineTuneReport__range input::-moz-range-thumb {
+  box-sizing: border-box;
+  width: 21px;
+  height: 21px;
+  border: 6px solid var(--accent);
+  border-radius: 50%;
+  background: var(--paper);
+}
+
+@media (max-width: 359px) {
+  .fineTuneReport__balances { --balance-mark: 17px; --balance-row: 25px; font-size: 11px; }
+  .fineTuneReport__balances strong { font-size: 13px; }
+  .fineTuneReport__selectedBalance strong { font-size: 15px; }
+}
+
+@media (min-width: 680px) {
+  .fineTuneReport__position { font-size: 14px; }
+  .fineTuneReport__balances { --balance-row: 32px; --balance-mark: 23px; font-size: 14px; }
+  .fineTuneReport__balances strong { font-size: 16px; }
+  .fineTuneReport__selectedBalance strong { font-size: 21px; }
+}
+
 .fineTuneReport__title {
   display: flex;
   align-items: flex-start;
@@ -1651,14 +1857,12 @@ button.fineTuneRow__cell {
   font-variant-numeric: tabular-nums;
 }
 
-/* 列: 到達Lv | あとEXP | アメブ | アメ合計 | かけら。モバイル幅（680px 未満）は名前を1段目（5列をまたぐ）、値を2段目に置く。
-   全行が同じ指定なので列は行どうしでずれない（中身の幅で決まる auto は使わない）。
-   比は、いちばん長い値（到達Lv「61 → 64」、あとEXP「7,161 → 1,234」（1Lvぶんの EXP は最大 7,161）、
-   アメブ「-3,500」、アメ合計は見出し「アメ合計」、かけら「-3,456,789」）を iOS の字体（SF Pro の太字）で測った幅に合わせる */
+/* スマホは名前 | 到達Lv | アメブ | アメ合計 | かけら。最長の増減を収め、残りを名前に使う。 */
 .fineTuneReport__head,
 .fineTuneReport__row {
   display: grid;
-  grid-template-columns: minmax(0, 0.54fr) minmax(0, 0.9fr) minmax(0, 0.46fr) minmax(0, 0.52fr) minmax(0, 0.72fr);
+  grid-template-columns: minmax(0, 1.9fr) minmax(4.65em, 1fr) minmax(3.95em, 0.8fr) minmax(4.65em, 0.9fr) minmax(5.95em, 1.2fr);
+  font-size: 13px;
   align-items: baseline;
 }
 
@@ -1682,20 +1886,14 @@ button.fineTuneRow__cell {
   white-space: nowrap;
 }
 
-/* 見出し「ポケモン」は、名前が1段目に来るスマホ幅では読み上げだけ（並びから外す） */
 .fineTuneReport__h--name {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  overflow: hidden;
-  clip: rect(0 0 0 0);
-  padding: 0;
+  text-align: left;
 }
 
 .fineTuneReport__row {
-  padding: 6px 0;
+  /* 増減が空欄になると数字の書体が混ざらなくなり、ベースライン揃えでは行高が変わる。 */
+  align-items: center;
   border-top: 1px solid var(--ft-line);
-  font-size: 13px;
   line-height: 1.5;
 }
 
@@ -1709,7 +1907,6 @@ button.fineTuneRow__cell {
 }
 
 .fineTuneReport__name {
-  grid-column: 1 / -1;
   overflow: hidden;
   padding: 0 3px;
   font-weight: 700;
@@ -1722,6 +1919,59 @@ button.fineTuneRow__cell {
   padding: 0 3px;
   font-weight: 700;
   text-align: right;
+  white-space: nowrap;
+}
+
+@media (max-width: 679px) {
+  .fineTuneReport__table [data-item="expLeft"] { display: none; }
+  .fineTuneReport__cell[data-item="level"] { padding: 0; }
+  .fineTuneReport__row[data-reach="better"] .fineTuneReport__same { color: var(--accent-strong); }
+  .fineTuneReport__row[data-reach="worse"] .fineTuneReport__same { color: var(--danger); }
+}
+
+.fineTuneReport__levelButton {
+  -webkit-appearance: none;
+  appearance: none;
+  display: block;
+  width: 100%;
+  min-height: 38px;
+  padding: 0 3px;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: right;
+  white-space: nowrap;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.fineTuneReport__levelButton > :last-child {
+  border-bottom: 1px dotted currentColor;
+}
+
+.fineTuneReport__levelButton[aria-expanded="true"] {
+  background: var(--ft-tint-strong);
+  border-radius: var(--radius-md);
+}
+
+/* body 直下に出し、一覧のスクロール領域で切れないようにする。 */
+.fineTuneReport__expHint {
+  position: absolute;
+  z-index: 1001;
+  max-width: 240px;
+  padding: 7px 12px;
+  border: 1px solid var(--accent);
+  border-radius: var(--radius-md);
+  background: var(--paper);
+  color: var(--ink);
+  font-size: 13px;
+  line-height: 1.5;
+  overflow-wrap: break-word;
+}
+
+.fineTuneReport__expHint strong {
+  color: var(--accent-strong);
   white-space: nowrap;
 }
 
@@ -1849,6 +2099,11 @@ button.fineTuneRow__cell {
   visibility: hidden;
 }
 
+/* 空欄でも数字が入ったときと同じ高さとベースラインを保つ。 */
+.fineTuneReport__remD:empty::before {
+  content: "\00a0";
+}
+
 .fineTuneReport__actions {
   display: flex;
   justify-content: flex-end;
@@ -1875,6 +2130,7 @@ button.fineTuneRow__cell {
 
 /* いちばん長い値が列に入るよう、狭い画面では数字を小さくする（375px 未満 12px、360px 未満 11px） */
 @media (max-width: 374px) {
+  .fineTuneReport__head,
   .fineTuneReport__row {
     font-size: 12px;
   }
@@ -1889,10 +2145,16 @@ button.fineTuneRow__cell {
     padding: 12px 10px;
   }
 
+  /* 全角幅でもアメ換算の見出しと候補番号を同じ行に収める。 */
+  .fineTuneReport__title--tradeoff { font-size: 13px; }
+  .fineTuneReport__title--tradeoff .fineTuneReport__icon { display: none; }
+  .fineTuneReport__title--tradeoff .fineTuneReport__position { padding-left: 0; }
+
   .fineTuneReport__h {
     font-size: 10.5px;
   }
 
+  .fineTuneReport__head,
   .fineTuneReport__row {
     font-size: 11px;
   }
@@ -1953,14 +2215,6 @@ button.fineTuneRow__cell {
     font-size: 14px;
   }
 
-  .fineTuneReport__h--name {
-    position: static;
-    width: auto;
-    height: auto;
-    clip: auto;
-    text-align: left;
-  }
-
   .fineTuneReport__row {
     padding: 8px 0;
   }
@@ -1972,7 +2226,6 @@ button.fineTuneRow__cell {
   }
 
   .fineTuneReport__name {
-    grid-column: auto;
     font-size: 17px;
   }
 
@@ -1983,7 +2236,7 @@ button.fineTuneRow__cell {
 }
 
 /* 横長の画面では集計も一緒にスクロールさせ、表が見えなくなるのを防ぐ。 */
-@media (min-width: 680px) and (max-height: 540px) {
+@media (max-height: 600px) {
   .fineTuneReport__panel {
     overflow-y: auto;
     -webkit-overflow-scrolling: touch;

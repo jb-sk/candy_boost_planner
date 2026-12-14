@@ -1,11 +1,13 @@
 /**
- * 最適化はアメブの要求だけを動かす。モデル案を通常の計算機で検証し、
+ * 最適化はアメブの要求を動かし、配分を選ぶときは交換内訳も保持する。モデル案を通常の計算機で検証し、
  * 余り最小では追加候補も両タブで共有する。他方針は節約方向別に計算できる。
  */
 import { boostCandidates, refineBoostCandidates, SAMPLE_LIMIT } from "./boostCandidates";
 import { boundedBoostCandidates, canBoundBoosts } from "./boundedBoostCandidates";
 import { zeroSurplusBoosts } from "./zeroSurplusBoosts";
 import { findShardMinimum } from "./shardMinimum";
+import { candyAllocations, tradeoffFront, universalValue, type Tradeoff } from "./candyTradeoffs";
+import { encodeSupply } from "../level-planner/selectedSupply";
 import { checkReachCost, chooseSurplus, compareLines, keepsTargets, surplusScore } from "./surplusOptimization";
 import type { CalcRow, EvaluatedRows, SpeciesCandyOverride } from "../../composables/useCalcStore";
 import type { ItemCompareMode, LevelPlannerInput, LevelPlannerResult, PokemonPlanResult, ShortageType, UniversalCandyStock } from "../level-planner/types";
@@ -31,6 +33,8 @@ export const RAISE_SAVINGS: readonly RaiseSaving[] = ["candy", "shards"];
 export const isDemandMet = (p: PokemonPlanResult): boolean => p.reachableLine.candyDemandMet;
 
 export interface RaiseInput {
+  /** シンプルの比較画面で、アメ節約の配分選択も用意する。 */
+  includeTradeoffs?: boolean;
   deps: RaiseDeps;
   base: Pick<FineTuneBase, "boostLimit">;
   /** 今の下書きの行一覧 */
@@ -78,6 +82,13 @@ export const createRaiseCache = (): RaiseCache => ({ solved: new Map(), planners
 
 /** 伸ばした結果の1通り。`savings` はこの結果になった節約するもの（両方で同じ結果なら2つ） */
 export interface RaiseOption {
+  tradeoff?: {
+    index: number;
+    count: number;
+    /** 各候補の残数。選択中の候補にかかわらず集計欄の幅をそろえる。 */
+    balances: readonly { universal: UniversalCandyStock; shards: number }[];
+    select: (index: number) => RaiseOption | undefined;
+  };
   savings: readonly RaiseSaving[];
   /** 入れる行一覧 */
   rows: readonly CalcRow[];
@@ -88,7 +99,7 @@ export interface RaiseOption {
 }
 
 export type RaiseOutcome =
-  /** 到達が伸びた案、または全員達成時の節約案（変更なしを含む）。 */
+  /** 到達が伸びた案、または到達を保つ節約案（変更なしを含む）。 */
   | { kind: "raised"; options: readonly RaiseOption[] }
   /**
    * どの節約するもので求めても伸びなかった。`limitingFactor` は先頭の届かない行を止めているもの。
@@ -115,7 +126,7 @@ export interface BeforeAfter<T> {
 }
 
 /**
- * 「最適化」で変わった1行。値はどれも結果・評価そのもの（誰の分が誰へ回ったかは、ソルバーが上から順に
+ * 「最適化」の前後の1行。値はどれも結果・評価そのもの（誰の分が誰へ回ったかは、ソルバーが上から順に
  * 配るので決まらない。減った行が出した側、増えた行が受け取った側）。
  */
 export interface RaiseRowChange {
@@ -139,6 +150,8 @@ export interface RaiseRowChange {
 }
 
 export interface RaiseReport {
+  /** 配分を動かすときの表示用。変化のない行も元の順に残す。 */
+  allRows: RaiseRowChange[];
   /** アメブ・使ったアメ・かけら・届くLv・あとEXPのどれかが変わった行（行の順） */
   rows: RaiseRowChange[];
   /**
@@ -184,6 +197,7 @@ export function raiseHeadline(report: RaiseReport): RaiseHeadline {
 
 /** 伸ばす前と後の点（行一覧・評価・結果）から、変わった行と残りの増減を出す */
 function raiseReport(base: Pick<FineTuneBase, "boostLimit">, before: Point, after: Point, showSurplus = false): RaiseReport {
+  const allRows: RaiseRowChange[] = [];
   const rows: RaiseRowChange[] = [];
   let lead: RaiseReport["lead"] = null;
   for (const row of after.rows) {
@@ -202,12 +216,14 @@ function raiseReport(base: Pick<FineTuneBase, "boostLimit">, before: Point, afte
       expLeft: { before: expLeftOf(b), after: expLeftOf(a) },
       reach: diff > 0 ? "better" : diff < 0 ? "worse" : "same",
     };
+    allRows.push(change);
     const changed = [change.boost, change.candy, change.shards, change.level, change.expLeft].some((v) => v.before !== v.after);
     if (changed) rows.push(change);
   }
   const from = totalRemainder(before.result);
   const to = totalRemainder(after.result);
   return {
+    allRows,
     rows,
     lead,
     ...(showSurplus ? { surplus: { before: from.surplus, after: to.surplus } } : {}),
@@ -377,7 +393,11 @@ export function checkRaise(input: {
   const point = pointOf(rows, evaluated, result);
   if (allDemandMet(point)) {
     const short = unmetTarget(point);
-    if (short && (plannerInput.options?.itemCompareMode ?? "surplusFirst") === "surplusFirst" && variableIdsOf(rows, evaluated, input.boostLocks ?? {}).size > 0) return { kind: "possible" };
+    if (short) {
+      const size = variableIdsOf(rows, evaluated, input.boostLocks ?? {}).size;
+      if (((plannerInput.options?.itemCompareMode ?? "surplusFirst") === "surplusFirst" && size > 0)
+        || (size >= 2 && universalValue(plannerInput.candyInventory.universal) > 0)) return { kind: "possible" };
+    }
     return short === undefined ? { kind: "possible" } : { kind: "unchanged", limitingFactor: short.constraintDiagnosis.limitingFactor };
   }
   if (variableIdsOf(rows, evaluated, input.boostLocks ?? {}).size > 0) return { kind: "possible" };
@@ -418,10 +438,6 @@ export async function raiseLevels(input: RaiseInput): Promise<RaiseOutcome> {
   if (cancelled()) return { kind: "cancelled" };
   if (input.initialResult === undefined) input.onInitialResult?.(initialResult);
   const optimize = allDemandMet(initial) && (mode !== "surplusFirst" || !unmetTarget(initial));
-  if (optimize) {
-    const short = unmetTarget(initial);
-    if (short !== undefined) return { kind: "unchanged", limitingFactor: short.constraintDiagnosis.limitingFactor };
-  }
   // モデルは節約するもの・直し・呼び出しをまたいで使い回す（到達の決め方は同じ直しの個数なら1回だけ求める）。
   // 今の結果は同じプランナーへの入力を解いたものなので、キーは動かす行と入力で足りる
   const allVariableIds = variableIdsOf(input.rows, evaluated, boostLocks);
@@ -461,6 +477,127 @@ export async function raiseLevels(input: RaiseInput): Promise<RaiseOutcome> {
   };
   const seeds: ReadonlyMap<string, number>[] = [];
   const modelPoints: Point[] = [];
+
+  /** 達成状況とアメ・余りを確定してから、アメ節約タブだけに選択肢を追加する。 */
+  async function withTradeoffs(options: RaiseOption[], pool: Pick<Point, "rows" | "result">[],
+    outcome: RaiseOutcome = { kind: "raised", options }): Promise<RaiseOutcome> {
+    const index = options.findIndex(o => o.savings[0] === "candy");
+    const target = options[index];
+    if (!input.includeTradeoffs || !target || timedOut || target.report.outsideGate
+      || allVariableIds.size < 2 || !universalValue(plannerInput!.candyInventory.universal)) return outcome;
+    const selected = deps.evaluateRows(target.rows, speciesCandy);
+    const plan = selected.plannerInput;
+    if (!plan) return outcome;
+    const baseline = target.result.pokemonResults;
+    const movable = new Set(allVariableIds);
+    let partial = false;
+    for (const p of baseline) {
+      if (p.candyDemandMet && p.reachableLine.effectiveTargetReached) continue;
+      partial = true;
+      movable.delete(p.pokemonId);
+    }
+    // 未達が残る場合、達成済みの行も含めて端数のEXPまで一致させる。
+    const reach = partial ? baseline.map(({ reachableLine: l }): [number, number] => [l.level, l.expInLevel]) : undefined;
+    let last = performance.now();
+    const checkpoint = async () => {
+      if (performance.now() - last >= 30) {
+        await yieldToUi();
+        last = performance.now();
+      }
+      return !cancelled() && !budgetExceeded();
+    };
+    const allocations = await candyAllocations(plan, target.result, selected, movable, checkpoint);
+    if (cancelled()) return { kind: "cancelled" };
+    if (timedOut) return outcome;
+    const total = target.report.candyUsed.after;
+    const surplus = (r: LevelPlannerResult) => r.pokemonResults.reduce((n, p) => n + p.reachableLine.surplusCandyValue, 0);
+    const remainder = surplus(target.result);
+    const remaining = (r: LevelPlannerResult) => universalValue(r.summary.universalCandyRemaining);
+    const minimumRemaining = plannerInput!.selectedSupply?.minimumRemaining
+      ?? (optimize ? remaining(initialResult) : Math.min(remaining(initialResult), remaining(target.result)));
+    const carryover = totalRemainder(target.result).carryover;
+    function matchesTarget(r: LevelPlannerResult) {
+      if (r.summary.totalNeed.totalCandyUnits !== total || surplus(r) !== remainder
+        || r.pokemonResults.length !== baseline.length) return false;
+      if (partial && totalRemainder(r).carryover !== carryover) return false;
+      let inPrefix = true;
+      return r.pokemonResults.every((p, i) => {
+        const line = p.reachableLine, ref = baseline[i].reachableLine;
+        if (p.pokemonId !== baseline[i].pokemonId || line.candyDemandMet !== ref.candyDemandMet
+          || line.effectiveTargetReached !== ref.effectiveTargetReached) return false;
+        if (inPrefix && mode === "surplusFirst" && line.surplusCandyValue > MAX_ACCEPTABLE_SURPLUS) return false;
+        if (!line.candyDemandMet) inPrefix = false;
+        return !partial || (line.level === ref.level && line.expInLevel === ref.expInLevel);
+      });
+    }
+    type Choice = Tradeoff & { resolve: () => Pick<Point, "rows" | "result"> | undefined };
+    const points: Choice[] = [];
+    for (const point of [initial, target, ...pool]) {
+      const r = point.result;
+      if (!matchesTarget(r)) continue;
+      points.push({ remaining: remaining(r), shards: r.summary.totalDreamShardsUsed, resolve: () => point });
+    }
+    if (allocations.length) {
+      const { solveSelectedSupply } = await import("../level-planner/core/solveLevelPlan");
+      if (cancelled()) return { kind: "cancelled" };
+      for (const allocation of allocations) {
+        points.push({
+          remaining: allocation.remaining, shards: allocation.shards,
+          resolve() {
+            const boosts = new Map<string, number>();
+            plan.pokemonList.forEach((p, i) => {
+              if (movable.has(p.pokemonId)) boosts.set(p.pokemonId, allocation.boosts[i]);
+            });
+            const rows = withPlannedBoosts(boosts).map((row, i) => movable.has(row.id) ? row : target.rows[i]);
+            const next = deps.evaluateRows(rows, speciesCandy);
+            const actual = next.plannerInput;
+            if (!actual || loweredStockPins(evaluated, next, allVariableIds) !== null) return;
+            const result = solveSelectedSupply({ ...actual, selectedSupply: { rows: allocation.supplies, minimumRemaining, reach } });
+            if (!result || remaining(result) !== allocation.remaining || result.summary.totalDreamShardsUsed !== allocation.shards
+              || !matchesTarget(result)
+              || result.pokemonResults.some((p, i) => p.reachableLine.boostedCandyUnits !== allocation.boosts[i])) return;
+            return { rows, result };
+          },
+        });
+      }
+    }
+    // 選択後に再度開いたときも、選択前の方向へ戻せるようにする。
+    const front = await tradeoffFront(points, minimumRemaining, checkpoint);
+    if (cancelled()) return { kind: "cancelled" };
+    if (!front.length) return outcome;
+    if (front.length === 1 && front[0].remaining <= remaining(target.result)
+      && front[0].shards >= target.result.summary.totalDreamShardsUsed) return outcome;
+    const balances = front.map(({ choice: { result } }) => ({
+      universal: result.summary.universalCandyRemaining,
+      shards: result.summary.dreamShardsRemaining,
+    }));
+    function select(i: number, manual = true): RaiseOption | undefined {
+      const choice = front[i]?.choice;
+      if (!choice) return;
+      const { result } = choice;
+      const next = deps.evaluateRows(choice.rows, speciesCandy);
+      if (!next.plannerInput) return;
+      const rows = choice.rows.slice();
+      // 元と同じ位置でもスライダーで明示的に選択した場合は、再度開いたときに復元する。
+      if (choice !== initial || (manual && !plannerInput!.selectedSupply)) {
+        const supplies = result.pokemonResults.map(p => p.reachableLine.candySupply);
+        rows[0] = { ...rows[0], optimizedCandyPlan: encodeSupply(next.plannerInput, { rows: supplies, minimumRemaining, reach }) };
+      }
+      const point = pointOf(rows, next, result);
+      const report = raiseReport(base, initial, point, mode === "surplusFirst");
+      if (!report.lead && report.candyUsed.before === report.candyUsed.after) report.unchangedResource = "candy";
+      const tradeoff = front.length > 1 ? { index: i, count: front.length, balances, select } : undefined;
+      return { rows, result, savings: ["candy"], report, tradeoff };
+    }
+    const current = plannerInput!.selectedSupply
+      ? front.findIndex(x => x.remaining === remaining(initialResult) && x.shards === initialResult.summary.totalDreamShardsUsed)
+      : -1;
+    // 保存した位置がなければ、万能アメが最も多く残る左端から始める。
+    const opening = select(current >= 0 ? current : 0, false);
+    if (!opening) return outcome;
+    options[index] = opening;
+    return { kind: "raised", options };
+  }
 
   /** 節約するもの1つで、アメブを求めてソルバーで確かめる。伸びなければ null、時間切れはタブごとに区別する。 */
   const raiseWith = async (saving: RaiseSaving): Promise<Point | null | "cancelled" | "timeout"> => {
@@ -538,6 +675,15 @@ export async function raiseLevels(input: RaiseInput): Promise<RaiseOutcome> {
     }
   };
 
+  // これ以上到達を伸ばせない場合でも、今の到達を保ったまま配分を選び直せることがある。
+  function currentTradeoffs(unchanged: Extract<RaiseOutcome, { kind: "unchanged" }>) {
+    if (!input.includeTradeoffs || (input.savings && !input.savings.includes("candy"))) return unchanged;
+    return withTradeoffs([{ savings: ["candy"], rows: initial.rows, result: initialResult, report: raiseReport(base, initial, initial) }], [], unchanged);
+  }
+  if (optimize) {
+    const short = unmetTarget(initial);
+    if (short) return currentTradeoffs({ kind: "unchanged", limitingFactor: short.constraintDiagnosis.limitingFactor });
+  }
   if (mode === "surplusFirst") {
     // 両方向のモデル案を先に検証し、残り時間でアイテムの粒度と固定行の影響を調べる。
     for (const saving of RAISE_SAVINGS) {
@@ -686,9 +832,9 @@ export async function raiseLevels(input: RaiseInput): Promise<RaiseOutcome> {
       report.outsideGate = !selected.score.valid;
       return { savings: [saving], rows, result, report };
     });
-    if (optimize || timedOut || options.some(o => o.rows !== initial.rows)) return { kind: "raised", options };
+    if (optimize || timedOut || options.some(o => o.rows !== initial.rows)) return withTradeoffs(options, pool);
     const limitingFactor = unmetTarget(initial)?.constraintDiagnosis.limitingFactor ?? limitingFactorOf(initial);
-    return surplusGated ? { kind: "unchanged", limitingFactor, surplusGated: true } : { kind: "unchanged", limitingFactor };
+    return withTradeoffs(options, pool, surplusGated ? { kind: "unchanged", limitingFactor, surplusGated: true } : { kind: "unchanged", limitingFactor });
   }
 
   let options: RaiseOption[] = [];
@@ -709,10 +855,11 @@ export async function raiseLevels(input: RaiseInput): Promise<RaiseOutcome> {
     ]);
     if (input.untilRaised === true) break;
   }
-  if (options.length > 0) return { kind: "raised", options };
+  if (options.length > 0) return withTradeoffs(options, modelPoints);
   if (timedOut) return { kind: "unchanged", limitingFactor: null, timedOut: true };
   const limitingFactor = limitingFactorOf(initial);
-  return surplusGated ? { kind: "unchanged", limitingFactor, surplusGated: true } : { kind: "unchanged", limitingFactor };
+  const unchanged: RaiseOutcome = surplusGated ? { kind: "unchanged", limitingFactor, surplusGated: true } : { kind: "unchanged", limitingFactor };
+  return currentTradeoffs(unchanged);
 }
 
 /**
@@ -722,7 +869,7 @@ export async function raiseLevels(input: RaiseInput): Promise<RaiseOutcome> {
 export function mergeRaiseOptions(options: readonly RaiseOption[], added: readonly RaiseOption[]): RaiseOption[] {
   const merged = [...options];
   for (const option of added) {
-    const index = merged.findIndex((o) => isSameBoosts(o.rows, option.rows));
+    const index = merged.findIndex((o) => !o.tradeoff && !option.tradeoff && isSameBoosts(o.rows, option.rows));
     const same = merged[index];
     if (same === undefined) merged.push(option);
     else merged[index] = { ...same, savings: [...same.savings, ...option.savings] };

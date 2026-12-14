@@ -42,6 +42,8 @@ export type CalcRowV1 = {
   boostOrExpAdjustment?: number;
   /** このポケモンだけアメブ最小化をONにした印（設定のアメブ最小化がOFFでも最小化する）。 */
   boostMinimizeRow?: true;
+  /** 最適化で選んだ全行の交換内訳。先頭行にのみ保存し、計算条件が一致するときに使う。 */
+  optimizedCandyPlan?: string;
   /** アメブ目標Lvが自動かどうか。未設定は自動として読む。 */
   boostReachAuto?: boolean;
   /**
@@ -414,6 +416,7 @@ export function toRows(v: unknown, sourceSchemaVersion: 1 | 2): CalcRowV1[] {
       boostReachLevel,
       boostOrExpAdjustment,
       boostMinimizeRow,
+      ...(typeof o.optimizedCandyPlan === "string" ? { optimizedCandyPlan: o.optimizedCandyPlan } : {}),
       boostReachAuto,
       candyTarget,
       sleepHours,

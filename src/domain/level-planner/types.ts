@@ -250,6 +250,13 @@ export type PokemonPlanInput = {
 };
 
 export type LevelPlannerInput = {
+  /** 最適化で選んだ交換内訳と、選ぶ前の万能アメ残数（種族アメ換算）。 */
+  selectedSupply?: {
+    rows: CandySupplyBreakdown[];
+    minimumRemaining: number;
+    /** 未達が残る計画は全行の到達点を照合してから採用する。 */
+    reach?: [level: number, expInLevel: number][];
+  };
   pokemonList: PokemonPlanInput[];
   dreamShards: number;
   boost: { kind: BoostKind; limit: number };

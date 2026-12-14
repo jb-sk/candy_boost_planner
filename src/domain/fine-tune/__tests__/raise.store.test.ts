@@ -4,8 +4,10 @@ import type { Composer } from "vue-i18n";
 import type { CalcRow, CalcStore } from "../../../composables/useCalcStore";
 import { useCandyStore } from "../../../composables/useCandyStore";
 import { cancelPersist } from "../../../persistence/deferredPersist";
+import { toRows } from "../../../persistence/calc";
+import { universalValue } from "../candyTradeoffs";
 import { addBoxRow, createCalcStore } from "../../../../tests/helpers/fakeIndividuals";
-import { solveLevelPlan } from "../../level-planner/core/solveLevelPlan";
+import { solveLevelPlan, solveSelectedSupply } from "../../level-planner/core/solveLevelPlan";
 import type { ItemCompareMode, LevelPlannerInput, LevelPlannerResult } from "../../level-planner/types";
 import { canAutoAdjustBoost, stockReachesTarget, type BoostLocks } from "../draft";
 import { __boostPlanTestHooks, planBoosts } from "../boostPlan";
@@ -131,6 +133,185 @@ describe("raiseLevels: 本物のストアとソルバー", () => {
       ...extra,
     };
   }
+
+  it("7匹の睡眠込みの計画で全533段階の交換内訳を復元し、在庫変更時は解除する", async () => {
+    const store = build({
+      boostLimit: 3500, shards: 11_000_000,
+      species: [[780, 1065], [214, 787], [248, 2293], [908, 0], [132, 1520], [113, 2768], [71, 1219]],
+      universal: { s: 421, m: 109, l: 9 },
+      rows: [
+        { boxId: "drampa", pokedexId: 780, src: 25, dst: 70, expRemaining: 453, nature: "down", boost: 483 },
+        { boxId: "heracross", pokedexId: 214, src: 25, dst: 70, expRemaining: 622, boost: 408 },
+        { boxId: "tyranitar", pokedexId: 248, src: 23, dst: 60, expRemaining: 868, nature: "down", boost: 756 },
+        { boxId: "meowscarada", pokedexId: 908, src: 20, dst: 60, expRemaining: 515, boost: 443 },
+        { boxId: "ditto", pokedexId: 132, src: 24, dst: 70, expRemaining: 600, boost: 415 },
+        { boxId: "chansey", pokedexId: 113, src: 16, dst: 70, expRemaining: 454, nature: "down", boost: 557 },
+        { boxId: "victreebel", pokedexId: 71, src: 15, dst: 60, expRemaining: 440, boost: 438 },
+      ],
+    }, "2026-12-13");
+    store.setItemCompareMode("surplusFirst");
+    store.updateTypeCandy("Dragon", { s: 5, m: 1 });
+    store.updateTypeCandy("Bug", { s: 5, m: 1 });
+    store.updateTypeCandy("Grass", { s: 6, m: 2 });
+    store.updateSleepSettings({
+      dailySleepHours: 13, sleepExpBonusCount: 2, growthIncenseNormalPerWeek: 0,
+      growthIncenseGsdDays: { beforeFullMoon: false, fullMoon: true, afterFullMoon: false },
+    });
+    for (const i of [1, 4, 5]) store.setRowSleepTarget(store.rows.value[i]!.id, 2000);
+    const run = input(store, 3500, { includeTradeoffs: true });
+    const out = await raiseLevels(run);
+    if (out.kind !== "raised") throw new Error(out.kind);
+    const slider = out.options[0]!.tradeoff!;
+    expect(slider).toMatchObject({ count: 533, index: 0 });
+    expect(universalValue(out.options[0]!.result.summary.universalCandyRemaining)).toBe(999);
+    expect(out.options[0]!.result.summary.dreamShardsRemaining).toBe(2_458_824);
+    expect(out.options[1]!.tradeoff).toBeUndefined();
+    const calls = run.solves();
+    let previous = Infinity;
+    for (let i = 0; i < slider.count; i++) {
+      const option = slider.select(i)!;
+      const summary = option.result.summary;
+      expect(summary.fullyReachedCount).toBe(7);
+      expect(summary.totalNeed.totalCandyUnits).toBe(13035);
+      expect(option.report.surplus?.after).toBe(0);
+      expect(universalValue(summary.universalCandyRemaining)).toBe(999 - i);
+      expect(summary.totalDreamShardsUsed).toBeLessThan(previous);
+      previous = summary.totalDreamShardsUsed;
+    }
+    expect(run.solves()).toBe(calls);
+    // この地点はアメブ数だけを保存すると万能残りが715に変わる。
+    const picked = slider.select(280)!;
+    expect(store.applyFineTuneDraft({ expectedBase: run.rows, rows: picked.rows, speciesCandy: {}, label: "最適化" })).toBe(true);
+    const saved = toRows(JSON.parse(JSON.stringify(store.rows.value)), 2);
+    const reloaded = solveOf(store, saved);
+    expect(reloaded.summary).toEqual(picked.result.summary);
+    expect(universalValue(reloaded.summary.universalCandyRemaining)).toBe(719);
+    const again = await raiseLevels(input(store, 3500, { rows: saved, includeTradeoffs: true }));
+    if (again.kind !== "raised") throw new Error(again.kind);
+    expect(again.options[0]!.tradeoff).toMatchObject({ count: 533, index: 280 });
+    expect(again.options[0]!.result.summary).toEqual(picked.result.summary);
+    store.updateUniversalCandy({ s: 420, m: 109, l: 9 });
+    expect(store.evaluateRows(saved).plannerInput!.selectedSupply).toBeUndefined();
+  }, 20_000);
+
+  it("行ごとのアメ端数が相殺する配分を含め、再実行しても44段階を維持する", async () => {
+    const store = build({
+      boostLimit: 180, shards: 3_000_000, species: [[25, 999], [133, 0]],
+      universal: { s: 300, m: 10, l: 1 },
+      rows: [
+        { boxId: "pikachu", pokedexId: 25, dst: 40, boost: 180 },
+        { boxId: "eevee", pokedexId: 133, dst: 40, boost: 0 },
+      ],
+    });
+    store.setItemCompareMode("surplusFirst");
+    const out = await raiseLevels(input(store, 180, { includeTradeoffs: true }));
+    if (out.kind !== "raised") throw new Error(out.kind);
+    const option = out.options[0]!;
+    expect(option.tradeoff?.count).toBe(44);
+    expect(universalValue(option.report.universalRemaining.after)).toBe(783);
+    const end = option.tradeoff!.select(43)!;
+    expect(end.result.summary.totalDreamShardsUsed).toBe(184817);
+    expect(universalValue(end.report.universalRemaining.after)).toBe(740);
+    const again = await raiseLevels(input(store, 180, { rows: end.rows, includeTradeoffs: true }));
+    if (again.kind !== "raised") throw new Error(again.kind);
+    expect(again.options[0]!.tradeoff).toMatchObject({ count: 44, index: 43 });
+    expect(solveOf(store, option.rows).summary).toEqual(option.result.summary);
+  });
+
+  it("元の配分を選び直した場合も再表示時に推奨位置へ戻らない", async () => {
+    const store = build({
+      boostLimit: 60, shards: 3_000_000, species: [[25, 999], [133, 0]],
+      universal: { s: 300, m: 10, l: 1 },
+      rows: [
+        { boxId: "pikachu", pokedexId: 25, dst: 40, boost: 15 },
+        { boxId: "eevee", pokedexId: 133, dst: 40, boost: 45 },
+      ],
+    });
+    store.setItemCompareMode("surplusFirst");
+    const out = await raiseLevels(input(store, 60, { includeTradeoffs: true }));
+    if (out.kind !== "raised") throw new Error(out.kind);
+    const slider = out.options[0]!.tradeoff!;
+    expect(slider).toMatchObject({ count: 16, index: 0 });
+    const original = slider.select(15)!;
+    expect(original.report.rows).toEqual([]);
+    expect(original.report.allRows.map(r => r.rowId)).toEqual(original.rows.map(r => r.id));
+    const again = await raiseLevels(input(store, 60, { rows: original.rows, includeTradeoffs: true }));
+    if (again.kind !== "raised") throw new Error(again.kind);
+    expect(again.options[0]!.tradeoff).toMatchObject({ count: 16, index: 15 });
+  });
+
+  it.each([
+    { locked: true, stock: 999, exchanged: 0, carryover: 0 },
+    { locked: false, stock: 999, exchanged: 0, carryover: 0 },
+    { locked: true, stock: 0, exchanged: 6, carryover: 2 },
+  ])("未達のヒトカゲを含め全員の到達LvとEXPを保ち、保存後も2案を復元する（固定 $locked・持ち越し $carryover）", async ({ locked, stock, exchanged, carryover }) => {
+    const store = build({
+      boostLimit: 6, shards: 149_374, species: [[25, 999], [133, 0], [4, stock]],
+      universal: { s: 300, m: 10, l: 1 },
+      rows: [
+        { boxId: "pikachu", pokedexId: 25, dst: 40, boost: 6 },
+        { boxId: "eevee", pokedexId: 133, dst: 40, boost: 0 },
+        { boxId: "charmander", pokedexId: 4, src: 69, dst: 70, boost: 0 },
+      ],
+    });
+    store.setItemCompareMode("surplusFirst");
+    const boostLocks: BoostLocks = locked ? { [store.rows.value[2]!.id]: true } : {};
+    const run = (rows = store.rows.value) => raiseLevels(input(store, 6, { rows, boostLocks, includeTradeoffs: true }));
+    const out = await run();
+    const slider = firstOf(out).tradeoff!;
+    expect(slider).toMatchObject({ count: 2, index: 0 });
+    if (out.kind !== "raised") throw new Error(out.kind);
+    expect(out.options[1]!.tradeoff).toBeUndefined();
+    for (const [index, universal, shards] of [[0, 608, 96], [1, 607, 102]] as const) {
+      const selected = slider.select(index)!;
+      const { result } = selected;
+      expect(result.pokemonResults.map(({ reachableLine: l }) => [l.level, l.expInLevel, l.candyDemandMet]))
+        .toEqual([[40, 22, true], [40, 22, true], [69, 100, false]]);
+      expect(result.summary.totalNeed.totalCandyUnits).toBe(1194);
+      expect(result.summary.dreamShardsRemaining).toBe(shards);
+      expect(universalValue(result.summary.universalCandyRemaining)).toBe(universal - exchanged);
+      expect(selected.report.carryover?.after ?? 0).toBe(carryover);
+      expect(selected.report.surplus?.after).toBe(0);
+      const saved = toRows(JSON.parse(JSON.stringify(selected.rows)), 2);
+      const plan = store.evaluateRows(saved).plannerInput!;
+      expect(plan.selectedSupply?.reach?.[2]).toEqual([69, 100]);
+      const restored = solveLevelPlan(plan);
+      expect(restored.summary).toEqual(result.summary);
+      expect(restored.pokemonResults.map(r => r.reachableLine)).toEqual(result.pokemonResults.map(r => r.reachableLine));
+      expect(firstOf(await run(saved)).tradeoff).toMatchObject({ count: 2, index });
+      // 保存された到達点までかけらが足りない場合や、保存値が一致しない場合は採らない。
+      expect(solveSelectedSupply({ ...plan, dreamShards: result.summary.totalDreamShardsUsed - 1 })).toBeUndefined();
+      plan.selectedSupply!.reach![2] = [69, 75];
+      expect(solveSelectedSupply(plan)).toBeUndefined();
+    }
+  });
+
+  it("共有系統とタイプの在庫を二重消費せず、固定行はどの配分でも変えない", async () => {
+    const store = build({
+      boostLimit: 80, shards: 3_000_000, species: [[25, 100], [133, 999]],
+      universal: { s: 300, m: 10, l: 1 },
+      rows: [
+        { boxId: "pikachu", pokedexId: 25, dst: 40, boost: 0 },
+        { boxId: "raichu", pokedexId: 26, dst: 25, boost: 20 },
+        { boxId: "eevee", pokedexId: 133, dst: 40, boost: 60 },
+      ],
+    });
+    store.setItemCompareMode("surplusFirst");
+    store.updateTypeCandy("Electric", { s: 3, m: 1 });
+    const lock = store.rows.value[1]!.id;
+    const out = await raiseLevels(input(store, 80, { includeTradeoffs: true, boostLocks: { [lock]: true } }));
+    if (out.kind !== "raised") throw new Error(out.kind);
+    const slider = out.options[0]!.tradeoff!;
+    expect(slider.count).toBeGreaterThan(1);
+    for (const i of [0, slider.index, slider.count - 1]) {
+      const selected = slider.select(i)!;
+      expect(selected.rows[1]!.boostOrExpAdjustment).toBe(20);
+      const r = solveOf(store, selected.rows);
+      expect(r.summary).toEqual(selected.result.summary);
+      expect(r.summary.speciesCandyUsed["25"]).toBe(100);
+      expect(r.summary.typeCandyUsed.Electric).toEqual({ s: 3, m: 1 });
+    }
+  }, 15_000);
 
   /** 解かずに見込みを出す（今の行一覧とその結果から） */
   function check(store: CalcStore, boostLocks?: BoostLocks, result: LevelPlannerResult = solveOf(store, store.rows.value)) {
@@ -1552,6 +1733,7 @@ describe("raiseHeadline: 小窓の見出し", () => {
     reach: level[1] > level[0] ? "better" : level[1] < level[0] ? "worse" : "same",
   });
   const report = (rows: RaiseRowChange[], lead: RaiseReport["lead"]): RaiseReport => ({
+    allRows: rows,
     rows,
     lead,
     boostRemaining: { before: 0, after: 0 },

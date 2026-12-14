@@ -2782,6 +2782,56 @@ function consumeInventory(inventory: CandyInventory, pokemon: NormalizedPokemon,
   type.s = Math.max(0, type.s - supply.type.s); type.m = Math.max(0, type.m - supply.type.m);
   inventory.universal.s = Math.max(0, inventory.universal.s - supply.universal.s); inventory.universal.m = Math.max(0, inventory.universal.m - supply.universal.m); inventory.universal.l = Math.max(0, inventory.universal.l - supply.universal.l);
 }
+/** 選択済みの交換内訳は信頼せず、目標・共有在庫・アメブ・かけらを全行まとめて検証する。 */
+function selectedChoices(input: NormalizedInput): Candidate[] | undefined {
+  const supplies = input.selectedSupply?.rows;
+  const reach = input.selectedSupply?.reach;
+  if (!supplies || supplies.length !== input.pokemonList.length) return;
+  if (reach && reach.length !== supplies.length) return;
+  const inventory = cloneCandyInventory(input.candyInventory);
+  let boosts = input.boost.limit, shards = input.dreamShards;
+  const choices: Candidate[] = [];
+  let inPrefix = true;
+  for (const [i, p] of input.pokemonList.entries()) {
+    const supply = supplies[i];
+    const { species, type, universal } = supply;
+    if (![species, type.s, type.m, universal.s, universal.m, universal.l].every(n => Number.isSafeInteger(n) && n >= 0)
+      || (p.itemsAllowed === false && supplyValue(supply) !== species)) return;
+    const boost = maxBoostFor(p, input.boost.kind, boosts);
+    // 到達点を停止条件にすると不足の検算にならない。実際の供給量とかけら残高で再計算する。
+    const available = supplyValue(supply);
+    const line = p.candyTarget
+      ? makeCandyTargetLineFromReached(p, simulateCandyBudget(p, boost, Math.min(available, p.candyTarget.totalCandyUnits),
+        shards, input.boost.kind), supply, p.candyTarget.totalCandyUnits)
+      : makeLineFromReached(p, simulateCandyRun(p, {
+        boostBudget: boost, normalBudget: Infinity, totalCap: available, shardLimit: shards,
+        kind: input.boost.kind, target: { level: p.effectiveLevel, expInLevel: p.effectiveExp },
+      }), supply);
+    if (reach) {
+      if (reach[i]?.[0] !== line.level || reach[i]?.[1] !== line.expInLevel) return;
+    } else if (!line.candyDemandMet || !line.effectiveTargetReached) return;
+    if (inPrefix && input.options.itemCompareMode === 'surplusFirst' && line.surplusCandyValue > MAX_ACCEPTABLE_SURPLUS) return;
+    if (!line.candyDemandMet) inPrefix = false;
+    const candidate = { p, line, usage: usageFrom(p, line), stableIndex: i };
+    if (!candidateFitsResidual(candidate, p, inventory, boosts, shards)) return;
+    consumeInventory(inventory, p, line);
+    boosts -= line.boostedCandyUnits;
+    shards -= line.dreamShardsUsed;
+    choices.push(candidate);
+  }
+  return choices;
+}
+
+/** スライダー操作では結果の組み立てだけを行い、探索を開始しない。 */
+export function solveSelectedSupply(rawInput: LevelPlannerInput): LevelPlannerResult | undefined {
+  const previous = activeLossLedger;
+  try {
+    return solveLevelPlanBody(rawInput, true);
+  } finally {
+    activeLossLedger = previous;
+  }
+}
+
 export function solveLevelPlan(rawInput: LevelPlannerInput): LevelPlannerResult {
   // 例外で抜けてもモジュールの状態（activeLossLedger）を残さない。メインスレッドの代わりの経路は同じモジュールを使い続ける。
   const previousLossLedger = activeLossLedger;
@@ -2791,7 +2841,9 @@ export function solveLevelPlan(rawInput: LevelPlannerInput): LevelPlannerResult 
     activeLossLedger = previousLossLedger;
   }
 }
-function solveLevelPlanBody(rawInput: LevelPlannerInput): LevelPlannerResult {
+function solveLevelPlanBody(rawInput: LevelPlannerInput): LevelPlannerResult;
+function solveLevelPlanBody(rawInput: LevelPlannerInput, selectedOnly: true): LevelPlannerResult | undefined;
+function solveLevelPlanBody(rawInput: LevelPlannerInput, selectedOnly = false): LevelPlannerResult | undefined {
   const perfEnabled = isPerfEnabled();
   const started = perfEnabled || DEBUG_LEVEL_PLANNER ? performance.now() : 0;
   const lossLedger = createPlannerLossLedger();
@@ -2806,8 +2858,12 @@ function solveLevelPlanBody(rawInput: LevelPlannerInput): LevelPlannerResult {
   };
   const input = normalizeInput(rawInput);
   markPhase('normalize');
-  const selectedPlan = selectFbl01dChoices(input);
-  const optimized = selectedPlan.optimized;
+  const saved = selectedChoices(input);
+  if (!saved && selectedOnly) return;
+  const selectedPlan = saved
+    ? { choices: saved, optimized: { solvedCandidates: 0, supplyRejectedCandidates: 0, supplyInconclusiveCandidates: 0 } satisfies CandyExpOptimizationResult, adopted: 'selected' }
+    : selectFbl01dChoices(input);
+  const optimized: CandyExpOptimizationResult = selectedPlan.optimized;
   markPhase('optimize');
   const choices = input.pokemonList.map((pokemon, index) => selectedPlan.choices[index] ?? { p: pokemon, line: zeroLine(pokemon), usage: emptyUsage(), stableIndex: 0 });
   const boundaryIndex = boundaryIndexForChoices(choices);

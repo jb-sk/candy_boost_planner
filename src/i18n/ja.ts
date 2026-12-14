@@ -256,6 +256,18 @@ export const ja = {
         savingPending: "{name} 計算中…",
         // 残りの段の万能アメ（S・M・L の個数）
         universalRemaining: "万能アメ残り",
+        universalEquivalent: "万能アメ残り（アメ換算）",
+        tradeoff: "万能アメとかけらの配分",
+        balances: "万能アメ（アメ換算）とかけらの残り",
+        preferCandy: "万能アメ優先",
+        selected: "選択中",
+        preferShards: "かけら優先",
+        savedUniversal: "万能アメを節約できます",
+        candyEquivalent: "{count}個分",
+        maxCandy: "万能アメが最も多く残る配分にする",
+        maxShards: "かけらが最も多く残る配分にする",
+        keepMoreCandy: "万能アメをもっと残す",
+        keepMoreShards: "ゆめのかけらをもっと残す",
         cancel: "キャンセル",
         ok: "OK",
       },
@@ -817,7 +829,7 @@ export const ja = {
     optimize: {
       title: "シンプル ✦ 最適化",
       desc: "各ポケモンの入力を一画面で調整できます。",
-      saving: "「最適化」を押すと、育成効率を高めながら、アメやかけらを節約できる配分を探します。",
+      saving: "「最適化」を押すと、育成効率を高めながら、アメやかけらを節約できる配分を探します。アメ合計と余りが同じ配分が複数あるときは、「アメ節約」にスライダーが表示されることがあります。目標に届かないポケモンがいても、全員の到達LvとEXPを保てる範囲で調節できます。左に動かすと万能アメが、右に動かすとゆめのかけらが多く残ります。万能アメの残りは交換後のアメの個数に換算しています。",
       lock: "アメブ個数を変えたくないポケモンは、ポケモンを選んで「最適化でアメブ固定」にチェックを入れてください。",
     },
     allocation: {
