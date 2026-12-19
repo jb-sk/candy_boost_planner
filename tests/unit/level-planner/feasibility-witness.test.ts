@@ -141,7 +141,7 @@ describe('fbl01d feasibility witness', () => {
     expect(result.stats.transitions).toBeLessThan(200_000);
   });
 
-  it('万能だけで37個を作れない行の余り1を見込み、共有系統とタイプアメがある行には適用しない', () => {
+  it('万能だけで37個を作れない行の余り1を見込み、共有系統とタイプSで補える行は下限0とする', () => {
     const rows = [
       demandRow('suicune', 245, getPokemonType(245), 515),
       demandRow('pikachu', 25, getPokemonType(25), 37),
@@ -159,6 +159,55 @@ describe('fbl01d feasibility witness', () => {
     const result = solveFeasibilityForFixedRows(rows, inventory, options);
     expectFeasible(result);
     expect(result.witness.rows.map(row => row.supply.species)).toEqual([478, 1, 1, 0]);
+  });
+
+  it('不足13個はタイプMがあっても2個余るが、タイプSがあれば余りなしで補える', () => {
+    const rows = [demandRow('ditto', 132, getPokemonType(132), 1533)];
+    const inventory = {
+      ...emptyInventory(), species: { [getCandyFamilyKey(132)]: 1520 },
+      typeCandy: { Normal: { s: 0, m: 5 } }, universal: { s: 5, m: 0, l: 0 },
+    };
+    expect(universalSurplusFloors(rows, inventory)).toEqual([2]);
+    inventory.typeCandy.Normal.s = 1;
+    expect(universalSurplusFloors(rows, inventory)).toEqual([0]);
+  });
+
+  it('共有系統に万能Sが必要なときだけ、くさタイプで必ず余る3個を確定できる', () => {
+    const rows = [
+      demandRow('pupitar', 247, getPokemonType(247), 4),
+      demandRow('larvitar', 246, getPokemonType(246), 3),
+      demandRow('victreebel', 71, getPokemonType(71), 59),
+    ];
+    const inventory = {
+      species: { [getCandyFamilyKey(246)]: 4 },
+      typeCandy: { Grass: { s: 6, m: 2 } }, universal: { s: 1, m: 0, l: 0 },
+    };
+    const options = { ...noBoost, itemCompareMode: 'legacyImproved' as const };
+    const result = solveFeasibilityForFixedRowsIfTopDownCertified(rows, inventory, options);
+    expectFeasible(result!);
+    expect(result.witness.rows[2].supply).toMatchObject({ typeS: 3, typeM: 2, universalS: 0 });
+    const gated = { ...options, maxRowSurplus: MAX_ACCEPTABLE_SURPLUS };
+    expect(solveFeasibilityForFixedRowsIfTopDownCertified(rows, inventory, gated)?.status).toBe('infeasible');
+    inventory.universal.s++;
+    const extra = solveFeasibilityForFixedRows(rows, inventory, gated);
+    expectFeasible(extra);
+    expect(extra.witness.rows[2].supply).toMatchObject({ typeS: 2, typeM: 2, universalS: 1 });
+  });
+
+  it('万能を使い切り、残ったタイプMが大きすぎる場合は余りを2個だけ減らせない', () => {
+    const rows = [
+      demandRow('pupitar', 247, getPokemonType(247), 4),
+      demandRow('larvitar', 246, getPokemonType(246), 4),
+      demandRow('ditto', 132, getPokemonType(132), 13),
+    ];
+    const inventory = {
+      species: { [getCandyFamilyKey(246)]: 1 },
+      typeCandy: { Normal: { s: 0, m: 1 } }, universal: { s: 8, m: 0, l: 0 },
+    };
+    const options = { ...noBoost, itemCompareMode: 'surplusFirst' as const };
+    const result = solveFeasibilityForFixedRowsIfTopDownCertified(rows, inventory, options);
+    expectFeasible(result!);
+    expect(result.witness.rows.map(row => row.supply.universalS)).toEqual([1, 2, 5]);
   });
 
   it('別系統で余り1が必須なら、同じ系統は種族アメを上から使った案で確定できる', () => {

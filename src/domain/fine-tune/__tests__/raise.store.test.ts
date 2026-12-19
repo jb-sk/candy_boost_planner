@@ -1,8 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { ref } from "vue";
+import { effectScope, ref } from "vue";
 import type { Composer } from "vue-i18n";
 import type { CalcRow, CalcStore } from "../../../composables/useCalcStore";
 import { useCandyStore } from "../../../composables/useCandyStore";
+import { useFineTune } from "../../../composables/useFineTune";
 import { cancelPersist } from "../../../persistence/deferredPersist";
 import { toRows } from "../../../persistence/calc";
 import { universalValue } from "../candyTradeoffs";
@@ -13,6 +14,8 @@ import type { ItemCompareMode, LevelPlannerInput, LevelPlannerResult } from "../
 import { canAutoAdjustBoost, stockReachesTarget, type BoostLocks } from "../draft";
 import { __boostPlanTestHooks, planBoosts } from "../boostPlan";
 import { PLANNER_DEADLINE_MS } from "../../level-planner/constants";
+import { encodeSupply } from "../../level-planner/selectedSupply";
+import { calcExp } from "../../pokesleep/exp";
 import { getPokemonExpType, getPokemonType } from "../../pokesleep/pokemon-names";
 import type { GameDate } from "../../pokesleep/game-date";
 import type { ExpGainNature } from "../../types";
@@ -84,8 +87,10 @@ interface World {
 describe("raiseLevels: 本物のストアとソルバー", () => {
   const candyStore = useCandyStore();
   let originalInventory: ReturnType<typeof candyStore.getInventory>;
+  let scope: ReturnType<typeof effectScope>;
 
   beforeEach(() => {
+    scope = effectScope();
     cancelPersist();
     installLocalStorageMock();
     originalInventory = candyStore.getInventory();
@@ -93,12 +98,14 @@ describe("raiseLevels: 本物のストアとソルバー", () => {
   });
 
   afterEach(() => {
+    // 共通の在庫を戻すときに、前のテストの計算機まで再計算させない。
+    scope.stop();
     candyStore.restoreInventory(originalInventory);
     cancelPersist();
   });
 
   function build(world: World, currentGameDate?: GameDate) {
-    const store: CalcStore = createCalcStore({ locale: ref("ja"), t, currentGameDate });
+    const store: CalcStore = scope.run(() => createCalcStore({ locale: ref("ja"), t, currentGameDate }))!;
     store.setSlotBoostKind(world.boostKind ?? "full");
     store.onBoostCandyRemainingInput(String(world.boostLimit));
     store.onTotalShardsInput(String(world.shards));
@@ -134,6 +141,193 @@ describe("raiseLevels: 本物のストアとソルバー", () => {
       ...extra,
     };
   }
+
+  it("系統合算でLv25と30をまたぐときも、復元した全候補でアメブ合計を保つ", async () => {
+    const expRemaining = calcExp(24, 25, getPokemonExpType(25)) - 30;
+    const store = build({
+      boostLimit: 312, shards: 2_000_000, species: [[25, 180]],
+      universal: { s: 1000, m: 100, l: 0 },
+      rows: [
+        { boxId: "pikachu", pokedexId: 25, src: 24, expRemaining, dst: 31, boost: 56 },
+        { boxId: "raichu", pokedexId: 26, src: 24, expRemaining, dst: 31, boost: 56 },
+        { boxId: "eevee1", pokedexId: 133, dst: 50, boost: 100 },
+        { boxId: "eevee2", pokedexId: 133, dst: 50, boost: 100 },
+      ],
+    });
+    const evaluated = store.evaluateRows(store.rows.value);
+    const plan = evaluated.plannerInput!;
+    const selected = solveLevelPlan(plan);
+    const movable = new Set(plan.pokemonList.map(p => p.pokemonId));
+    const candidates = await tradeoffs.candyAllocations(plan, selected, evaluated, movable, async () => true);
+    expect(candidates.length).toBeGreaterThan(0);
+    expect(new Set(candidates.map(c => c.boosts.reduce((sum, n) => sum + n, 0)))).toEqual(new Set([312]));
+  });
+
+  function buildSharedTeam(size: 7 | 9) {
+    const extraStock: World["species"] = size === 9 ? [[113, 2773], [71, 1220]] : [];
+    const store = build({
+      boostLimit: 3500, shards: 11_000_000,
+      species: [
+        [697, size === 7 ? 1386 : 1381], [246, size === 7 ? 2317 : 2312], [780, 1099], [214, 787], [907, 2571], [132, 1520],
+        ...extraStock,
+      ],
+      universal: { s: 416, m: 110, l: 9 },
+      rows: ([
+        { boxId: "tyrantrum", pokedexId: 697, src: 16, dst: 70, boost: 840 },
+        { boxId: "pupitar", pokedexId: 247, src: 23, dst: 60, expRemaining: 135, nature: "down", boost: 713 },
+        { boxId: "drampa", pokedexId: 780, src: 25, dst: 70, expRemaining: 453, nature: "down", boost: 914 },
+        { boxId: "heracross", pokedexId: 214, src: 25, dst: 70, expRemaining: 574, boost: 728 },
+        size === 7
+          ? { boxId: "larvitar", pokedexId: 246, src: 16, dst: 60, nature: "up", boost: 305 }
+          : { boxId: "larvitar", pokedexId: 246, src: 60, dst: 70, nature: "up" },
+        { boxId: "floragato", pokedexId: 907, src: 20, dst: 60, boost: 0 },
+        { boxId: "ditto", pokedexId: 132, src: 24, dst: 70, boost: 240 },
+        { boxId: "chansey", pokedexId: 113, src: 16, dst: 70, nature: "down", boost: 0 },
+        { boxId: "victreebel", pokedexId: 71, src: 15, dst: 60, boost: 65 },
+      ] satisfies RowSpec[]).slice(0, size),
+    }, "2026-12-19");
+    if (size === 9) store.setBoostLevel(store.rows.value[4]!.id, 60);
+    store.setItemCompareMode("legacyImproved");
+    // 未使用のくさを含め、TSVの対象5タイプの初期在庫を再現する。
+    store.updateTypeCandy("Rock", { s: 0, m: 4 });
+    store.updateTypeCandy("Dragon", { s: 5, m: 1 });
+    store.updateTypeCandy("Bug", { s: 5, m: 1 });
+    store.updateTypeCandy("Normal", { s: 0, m: 5 });
+    store.updateTypeCandy("Grass", { s: 6, m: 2 });
+    store.updateSleepSettings({
+      dailySleepHours: 13, sleepExpBonusCount: 2, growthIncenseNormalPerWeek: 0,
+      useProjectedEvents: true, blueSeedPlantWeekday: 1, blueSeedIncenseDays: 7,
+      growthIncenseGsdDays: { beforeFullMoon: false, fullMoon: true, afterFullMoon: false },
+    });
+    store.setRowSleepHours(store.rows.value[2]!.id, 42);
+    store.setRowSleepHours(store.rows.value[3]!.id, 14);
+    for (const i of [0, 2, 5]) store.setRowSleepTarget(store.rows.value[i]!.id, 1000);
+    for (const i of [3, 6]) store.setRowSleepTarget(store.rows.value[i]!.id, 2000);
+    if (size === 9) {
+      store.setRowSleepTarget(store.rows.value[8]!.id, 1000);
+      store.setRowSleepTarget(store.rows.value[7]!.id, 2000);
+    }
+    return store;
+  }
+
+  it("EXP最大で睡眠目標のメタモンにアメブ枠が回らなくても、全員が届くアメ節約・かけら節約を選べる", async () => {
+    const store = buildSharedTeam(7);
+    const fineTune = scope.run(() => useFineTune(store, { t, solvePlan: async plan => solveLevelPlan(plan) }))!;
+    await vi.waitFor(() => expect(fineTune.ready.value).toBe(true), { timeout: 5000 });
+    const before = fineTune.latest.value!.result;
+    expect(before.summary.dreamShardsRemaining).toBe(2_854_671);
+    expect(before.pokemonResults[6]!.reachableLine).toMatchObject({
+      candyDemandMet: true, effectiveTargetReached: false, boostedCandyUnits: 0, level: 59,
+    });
+    expect(fineTune.raiseCheck.value.kind).toBe("possible");
+    const out = await fineTune.raiseAll();
+    if (out.kind !== "raised") throw new Error(out.kind);
+    const options = await out.more ?? out.options;
+    expect(options.map(o => o.savings)).toEqual([["candy"], ["shards"]]);
+    const [candy, shards] = options;
+    for (const option of options) {
+      expect(option.result.pokemonResults.every(p => p.reachableLine.effectiveTargetReached)).toBe(true);
+      expect(option.report.lead?.rowId).toBe(store.rows.value[6]!.id);
+      expect(option.result.pokemonResults[6]!.reachableLine.level).toBe(61);
+    }
+    expect(candy!.report.candyUsed).toEqual({ before: 11_974, after: 12_214 });
+    expect(candy!.tradeoff!.count).toBeGreaterThan(1);
+    expect(universalValue(candy!.result.summary.universalCandyRemaining)).toBe(778);
+    expect(candy!.report.shardsRemaining.after).toBe(3_164_553);
+    expect(shards!.report.candyUsed.after).toBe(12_992);
+    expect(shards!.report.shardsRemaining.after).toBe(3_899_796);
+    expect(fineTune.selectRaiseOption(shards!, out.version)).not.toBeNull();
+    expect(fineTune.latest.value!.result).toBe(shards!.result);
+  });
+
+  it("未達のまま保存した配分から全員が届く案へ変える初回も、万能アメの残数を選べる", async () => {
+    const store = buildSharedTeam(7);
+    // 修正前の最適化で先頭5匹に3,500枠を使い、メタモンの要求240枠が残った状態。
+    const boosts = [599, 981, 641, 540, 739];
+    const rows = store.rows.value.map((row, i) => i < boosts.length
+      ? store.withExplicitBoost(row, boosts[i]!, { preserveTargetForExplicitBoost: true }) : row);
+    const plan = store.evaluateRows(rows).plannerInput!;
+    const before = solveLevelPlan(plan);
+    expect(before.summary.dreamShardsRemaining).toBe(3_169_854);
+    expect(universalValue(before.summary.universalCandyRemaining)).toBe(1018);
+    rows[0] = { ...rows[0]!, optimizedCandyPlan: encodeSupply(plan, {
+      rows: before.pokemonResults.map(p => p.reachableLine.candySupply),
+      minimumRemaining: 1018,
+      reach: before.pokemonResults.map(p => [p.reachableLine.level, p.reachableLine.expInLevel]),
+    }) };
+    const saved = toRows(JSON.parse(JSON.stringify(rows)), 2);
+    expect(store.evaluateRows(saved).plannerInput!.selectedSupply?.minimumRemaining).toBe(1018);
+    const initialResult = solveOf(store, saved);
+    expect(initialResult.pokemonResults[6]!.reachableLine.effectiveTargetReached).toBe(false);
+    const candy = firstOf(await raiseLevels(input(store, 3500, {
+      rows: saved, initialResult, includeTradeoffs: true, untilRaised: true,
+    })));
+    expect(candy.result.pokemonResults.every(p => p.reachableLine.effectiveTargetReached)).toBe(true);
+    expect(candy.tradeoff?.count).toBeGreaterThan(1);
+    expect(universalValue(candy.result.summary.universalCandyRemaining)).toBe(778);
+    expect(solveOf(store, candy.rows).summary).toEqual(candy.result.summary);
+  });
+
+  it("万能アメがなく上の行が固定でも、睡眠目標の行で通常アメを増やせる", async () => {
+    const store = build({
+      boostLimit: 10, shards: 1_000_000, species: [[25, 1000], [133, 1000]],
+      rows: [
+        { boxId: "pikachu", pokedexId: 25, dst: 30, boost: 10 },
+        { boxId: "eevee", pokedexId: 133, dst: 30, boost: 10 },
+      ],
+    });
+    store.setItemCompareMode("surplusGateFirst");
+    store.setRowSleepTarget(store.rows.value[1]!.id, 100);
+    const boostLocks: BoostLocks = { [store.rows.value[0]!.id]: true };
+    const initialResult = solveOf(store, store.rows.value);
+    expect(initialResult.pokemonResults[1]!.reachableLine).toMatchObject({
+      candyDemandMet: true, effectiveTargetReached: false, boostedCandyUnits: 0,
+    });
+    expect(check(store, boostLocks, initialResult).kind).toBe("possible");
+    const option = firstOf(await raiseLevels(input(store, 10, { initialResult, boostLocks })));
+    expect(option.rows[0]).toBe(store.rows.value[0]);
+    expect(option.result.pokemonResults[1]!.reachableLine).toMatchObject({
+      effectiveTargetReached: true, boostedCandyUnits: 0,
+    });
+  });
+
+  it("EXP最大でサナギラスとヨーギラスのアメを共有し、くさの余り3個を許して9匹を育てられる", async () => {
+    const store = buildSharedTeam(9);
+    const before = solveOf(store, store.rows.value);
+    expect(before.summary.dreamShardsRemaining).toBe(689_413);
+    expect(before.summary.universalCandyRemaining).toEqual({ s: 5, m: 25, l: 9 });
+    const out = await raiseLevels(input(store, 3500, { includeTradeoffs: true, initialResult: before, untilRaised: true }));
+    if (out.kind !== "raised") throw new Error(out.kind);
+    const [candy, shards] = out.options;
+    // 余り1個を使い切ると、万能は現在の1,415個分か、最大1,416個分が残る。
+    // サナギラスのアメブを増やし、種族アメ428個をヨーギラスに回すと両方でかけらが浮く。
+    const slider = candy!.tradeoff!;
+    expect(slider.count).toBe(2);
+    for (const [index, remaining, shardsLeft] of [[0, 1416, 855_922], [1, 1415, 856_897]] as const) {
+      const choice = slider.select(index)!;
+      const { summary, pokemonResults } = choice.result;
+      expect(summary.totalNeed.totalCandyUnits).toBe(15_377);
+      expect(universalValue(summary.universalCandyRemaining)).toBe(remaining);
+      expect(summary.dreamShardsRemaining).toBe(shardsLeft);
+      expect(pokemonResults[1]!.reachableLine.candySupply.species).toBe(1884);
+      expect(pokemonResults[4]!.reachableLine.candySupply.species).toBe(428);
+      expect(pokemonResults.every(p => p.reachableLine.surplusCandyValue === 0)).toBe(true);
+      const reach = (r: LevelPlannerResult) => r.pokemonResults.map(({ reachableLine: l }) => [l.level, l.expInLevel]);
+      expect(reach(choice.result)).toEqual(reach(before));
+      expect(solveOf(store, choice.rows).summary).toEqual(summary);
+    }
+    expect(shards!.report.timedOut).toBeFalsy();
+    expect(shards!.report.shardsRemaining.after).toBeGreaterThan(689_413);
+    const results = shards!.result.pokemonResults;
+    expect(results.every(p => p.candyDemandMet && p.reachableLine.effectiveTargetReached)).toBe(true);
+    expect(results[1]!.reachableLine.candySupply.species + results[4]!.reachableLine.candySupply.species).toBe(2312);
+    expect(results[8]!.reachableLine.surplusCandyValue).toBe(3);
+    // 余り最小なら同じアメブでは59個分を補えず、58個分で止まる。
+    store.setItemCompareMode("surplusFirst");
+    const gated = solveOf(store, shards!.rows);
+    expect(gated.summary.fullyReachedCount).toBe(8);
+    expect(gated.pokemonResults[8]!.reachableLine.totalCandyUnitsUsed).toBe(1278);
+  });
 
   it("8匹の睡眠込みの計画で、ジジーロンの余り1個を使い切ってアメブを移せる", async () => {
     const store = build({

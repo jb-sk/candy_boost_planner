@@ -4,10 +4,10 @@ import type { CandyInventory, FeasibilityDemandRow } from './types';
 type Demand = Pick<FeasibilityDemandRow, 'candyFamilyKey' | 'type' | 'totalCandy'>;
 
 /**
- * 種族アメを使い切った後、万能だけで賄う行に必ず出る余りの下限。
- * LはMの倍数。無制限に使えると仮定すると、Mを3個使うたびにS20個で
- * 置き換えられるので、Mが0〜2個の場合だけで足りる。例として37個には最低38個分必要。
- * 他の行と種族を分ける場合やタイプアメがある場合は、この下限を使わない。
+ * 種族アメを使い切った後、タイプと万能で賄う行に必ず出る余りの下限。
+ * 同系統の行は種族アメの取り分が変わるので除外する。タイプ在庫は各行で独占でき、
+ * 万能は無制限と仮定する。万能LはMの倍数で、どのアイテムも3個ずつ万能Sに
+ * 置き換えられるので、万能S以外は各0〜2個まで調べればよい。
  */
 export function universalSurplusFloors(rows: readonly Demand[], inventory: CandyInventory): number[] {
   const counts = new Map<string, number>();
@@ -15,13 +15,19 @@ export function universalSurplusFloors(rows: readonly Demand[], inventory: Candy
   const { s, m } = CANDY_VALUES.universal;
   return rows.map(row => {
     const type = inventory.typeCandy[row.type];
-    if (type?.s || type?.m || counts.get(row.candyFamilyKey) !== 1) return 0;
+    if (counts.get(row.candyFamilyKey) !== 1) return 0;
     const need = row.totalCandy - (inventory.species[row.candyFamilyKey] ?? 0);
     if (need <= 0) return 0;
     let best = s - 1;
-    for (let n = 0; n < s && best > 0; n++) {
-      const small = Math.max(0, Math.ceil((need - n * m) / s));
-      best = Math.min(best, small * s + n * m - need);
+    for (let ts = 0; ts <= Math.min(s - 1, type?.s ?? 0); ts++) {
+      for (let tm = 0; tm <= Math.min(s - 1, type?.m ?? 0); tm++) {
+        const rest = need - ts * CANDY_VALUES.type.s - tm * CANDY_VALUES.type.m;
+        for (let n = 0; n < s; n++) {
+          const small = Math.max(0, Math.ceil((rest - n * m) / s));
+          best = Math.min(best, small * s + n * m - rest);
+          if (!best) return 0;
+        }
+      }
     }
     return best;
   });

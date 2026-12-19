@@ -117,6 +117,28 @@ describe("useCalcStore debug-export golden contract", () => {
 
   afterEach(() => cancelPersist());
 
+  it("タイプアメは同じタイプの使用数を合算し、未使用の在庫と使い切った残数も出力する", async () => {
+    const store = createGoldenStore({ locale: ref("ja"), t, currentGameDate: "2026-12-19" });
+    store.setSlotBoostKind("none");
+    store.onTotalShardsInput("500000");
+    store.updateTypeCandy("Rock", { s: 3, m: 1 });
+    store.updateTypeCandy("Grass", { s: 6, m: 2 });
+    for (const [pokedexId, count] of [[247, 4], [246, 25]] as const) {
+      addBoxRow(store, {
+        boxId: `rock-${pokedexId}`, pokedexId, pokemonType: "Rock", expType: 900,
+        srcLevel: 23, dstLevelDefault: 60, nature: "normal",
+      });
+      store.onRowCandyTarget(store.rows.value.at(-1)!.id, String(count));
+    }
+
+    const tsv = await goldenTsv(store);
+    expect(tsv.split("\n").slice(-3)).toEqual([
+      "typeCandy\ttype\tinitialS\tinitialM\tusedS\tusedM\tremainingS\tremainingM",
+      "stock\tGrass\t6\t2\t0\t0\t6\t2",
+      "stock\tRock\t3\t1\t1\t1\t2\t0",
+    ]);
+  });
+
   it("keeps the candy-only planner isolated from all sleep inputs", async () => {
     const store = createGoldenStore({ locale: ref("ja"), t, currentGameDate: "2026-08-24" });
     addStandardRow(store, "candy-only");

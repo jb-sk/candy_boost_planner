@@ -1,6 +1,6 @@
 import { usageKeyFor } from './usageKey';
 import { minimumCandyShortfall, universalSurplusFloors } from '../minimumCandyShortfall';
-import { CANDY_VALUES } from '../constants';
+import { CANDY_VALUES, MAX_ACCEPTABLE_SURPLUS } from '../constants';
 import { isCandyFamilyKey } from '../../pokesleep/candy-family';
 import { refineExactSupply } from './exactSupplyRefine';
 import { addItemPriority, compareItemPriority, emptyItemPriority, ITEM_SCORE_WEIGHTS, itemScoreOf, itemCountsFromPriority, itemPriorityOf } from './itemPriority';
@@ -2116,6 +2116,22 @@ export function hasSharedCandyFamily(rows: readonly FeasibilityDemandRow[]): boo
   return false;
 }
 
+/** 種族の取り分が固定の行で、他の行だけで万能を使い切る場合の余りの下限。
+ * タイプ在庫を独占しても上限以内にできなければ Infinity、判定できなければ undefined。 */
+function typeOnlySurplusFloor(
+  rows: PreparedRow[], index: number, inventory: CandyInventory, limit: number,
+): number | undefined {
+  const row = rows[index];
+  if (row.totalCandy <= (inventory.species[row.candyFamilyKey] ?? 0)) return undefined;
+  if (rows.some((p, j) => j !== index && p.candyFamilyKey === row.candyFamilyKey)) return undefined;
+  const withoutUniversal = { ...inventory, universal: { s: 0, m: 0, l: 0 } };
+  const reserved = minimumCandyShortfall(rows.filter((_, j) => j !== index), withoutUniversal);
+  const { s, m, l } = CANDY_VALUES.universal;
+  const stock = inventory.universal;
+  if (stock.s * s + stock.m * m + stock.l * l - reserved >= s) return undefined;
+  return minSingleRowSupplySurplus(row, withoutUniversal, limit) ?? Infinity;
+}
+
 /**
  * The candidate pass fixes each shared family's species candy in strict
  * priority order. It is globally exact only when the restored plan reaches
@@ -2131,18 +2147,40 @@ function hasGlobalTopDownOptimalityCertificate(
 ): boolean {
   if (result.status !== 'feasible' || result.witness.rows.length !== rows.length) return false;
   const surpluses = result.witness.rows.map(row => supplyValue(row.supply) - row.totalCandy);
-  const hasOptimalSurplusPrefix = mode === 'legacyImproved' || mode === 'surplusGateFirst'
-    ? surpluses.every((surplus, index) => surplus <= 2 && (!rows[index].preferZeroSurplus || surplus === 0))
-    : surpluses.every(surplus => surplus === 0)
-      || (mode === 'surplusFirst' && universalSurplusFloors(rows, inventory).every((floor, i) => surpluses[i] === floor));
-  if (!hasOptimalSurplusPrefix) return false;
-
   const indexesByFamily = new Map<string, number[]>();
   rows.forEach((row, index) => {
     const indexes = indexesByFamily.get(row.candyFamilyKey);
     if (indexes) indexes.push(index);
     else indexesByFamily.set(row.candyFamilyKey, [index]);
   });
+  const usesGate = mode === 'legacyImproved' || mode === 'surplusGateFirst';
+  const floors = universalSurplusFloors(rows, inventory);
+  let maxReduction = 0;
+  for (const [i, row] of rows.entries()) {
+    const surplus = surpluses[i];
+    if (surplus === 0 || (usesGate && surplus <= MAX_ACCEPTABLE_SURPLUS && !row.preferZeroSurplus)) continue;
+    if (!usesGate && mode !== 'surplusFirst') return false;
+    if (surplus === floors[i] || surplus === typeOnlySurplusFloor(rows, i, inventory, surplus)) continue;
+    if (usesGate || row.preferZeroSurplus) return false;
+    maxReduction += surplus - floors[i];
+  }
+  if (maxReduction > 0) {
+    // 全員達成時の余り最小では、余り合計を減らすにはアイテムの使用価値を減らす必要がある。
+    // 残りを1つも投入できなければ、減る量は最低でも万能Sの3個分になる。
+    const left = result.witness.remaining;
+    if (maxReduction >= CANDY_VALUES.universal.s || left.universal.s || left.universal.m || left.universal.l) return false;
+    const total = surpluses.reduce((sum, n) => sum + n, 0);
+    for (const row of rows) {
+      if (!row.candyDemandMet) return false;
+      const type = inventoryType(left, row.type);
+      // 余りを1行に集め、共有種族をすべて他の行に回しても、残ったタイプアメが大きすぎるか。
+      const shared = indexesByFamily.get(row.candyFamilyKey)!.length > 1;
+      const need = shared ? row.totalCandy : Math.max(0, row.totalCandy - (inventory.species[row.candyFamilyKey] ?? 0));
+      if (!need) continue;
+      if ((type.s && need + total >= CANDY_VALUES.type.s) || (type.m && need + total >= CANDY_VALUES.type.m)) return false;
+    }
+  }
+
   for (const [familyKey, rowIndexes] of indexesByFamily) {
     if (rowIndexes.length < 2) continue;
     const totalDemand = rowIndexes.reduce((sum, rowIndex) => sum + rows[rowIndex].totalCandy, 0);
@@ -2222,8 +2260,8 @@ function shouldTryTopDownCandidate(rows: PreparedRow[], internal: InternalFeasib
 }
 
 /**
- * 種族アメを上から使う候補を解く。最適と証明できた・分からない（inconclusive）ならその結果、ほかは null
- * （候補で配れないことは配れない証明にならない。分け方を上からに絞っている）
+ * 種族アメを上から使う候補を解く。最適・配分不能を証明できた場合と時間切れはその結果、ほかは null。
+ * 候補で配れないだけでは他の分け方を否定できないため、余り上限の違反は別に証明する。
  */
 function solveTopDownCertifiedCandidate(
   rows: PreparedRow[],
@@ -2232,6 +2270,9 @@ function solveTopDownCertifiedCandidate(
 ): FeasibilityResult | null {
   const candidate = solveFeasibilityForFixedRowsOnce(rows, inventory, candidateSolverOptions(internal));
   if (candidate.status === 'inconclusive') return candidate;
+  const limit = internal.maxRowSurplus;
+  if (candidate.status === 'infeasible' && limit !== undefined
+    && rows.some((_, i) => typeOnlySurplusFloor(rows, i, inventory, limit) === Infinity)) return candidate;
   if (candidate.status === 'feasible' && hasGlobalTopDownOptimalityCertificate(candidate, rows, inventory, internal.itemCompareMode)) return candidate;
   return null;
 }
@@ -2262,9 +2303,8 @@ export function solveFeasibilityForFixedRows(
 }
 
 /**
- * 全行を解く。ただし同じ系統の行があるときは、種族アメを上から使う候補が最適と証明できたときだけ答えを返し、
- * 証明できなければ、種族アメの分け方をすべて試す解き方（重い）へ進まずに null を返す。
- * 候補で配れないことは配れない証明にならない（分け方を上からに絞っている）ので、それも null。
+ * 全行を解く。同じ系統の行があるときは、種族アメを上から使う候補の最適性や配分不能を証明できなければ、
+ * 種族アメの分け方をすべて試さずに null を返す。
  * 同じ系統の行が無ければ `solveFeasibilityForFixedRows` と同じ。
  *
  * null のときに、ほかの方法（キャッシュを使える境界のセッションなど）で解ける呼び出し側が使う

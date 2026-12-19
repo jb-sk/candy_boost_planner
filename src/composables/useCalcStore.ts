@@ -4395,6 +4395,14 @@ export function useCalcStore(opts: {
     releasePlanResultPersistDeferral = null;
   }
 
+  if (getCurrentScope()) {
+    onScopeDispose(() => {
+      if (planResultTimer !== null) clearTimeout(planResultTimer);
+      planResultRunner.dispose();
+      releasePlanResultPersist();
+    });
+  }
+
   function updateProfile(patch: Partial<CalculationPerformanceProfile>, slotId = currentSlotId()): void {
     const base = slotProfiles.get(slotId)
       ?? (slotId === currentSlotId() ? calculationPerformanceProfile.value : defaultCalculationPerformanceProfile());

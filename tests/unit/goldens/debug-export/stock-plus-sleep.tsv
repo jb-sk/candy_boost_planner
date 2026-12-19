@@ -37,3 +37,5 @@ selectedRows	index	name	candyFamilyKey	totalCandy	boostCandy	normalCandy	shards	
 selected	1	Golden stock-sleep	25	0	0	0	0	10	225	false	0	0	0	0	0	0	0	0
 remaining	universalS	universalM	universalL	boostCandy	dreamShards
 selected	0	0	0	50	0
+typeCandy	type	initialS	initialM	usedS	usedM	remainingS	remainingM
+stock	Electric	0	0	0	0	0	0

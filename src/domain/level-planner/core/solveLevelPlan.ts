@@ -1771,8 +1771,10 @@ function selectFbl01dChoices(input: NormalizedInput): { choices: Candidate[]; op
     const floors = universalSurplusFloors(demands, input.candyInventory);
     const required = demands.map((row, i) => i < currentBoundaryIndex && floors[i]
       ? { ...row, totalCandy: row.totalCandy + floors[i] } : row);
-    const stockUpper = targetTotalCandy - minimumCandyShortfall(required, input.candyInventory);
-    const boundarySearchUpper = Math.min(stockUpper, prefixRejectsBoundaryUpper ? targetTotalCandy - 1 : targetTotalCandy);
+    const inventoryUpper = targetTotalCandy - minimumCandyShortfall(required, input.candyInventory);
+    const boundarySearchUpper = Math.min(inventoryUpper, prefixRejectsBoundaryUpper ? targetTotalCandy - 1 : targetTotalCandy);
+    // 余り最小では、上限で配れないと判明した場合も1個下の候補を共有系統の全分割より先に試す。
+    const stockUpper = boundarySearchMode === 'surplusFirst' ? boundarySearchUpper : inventoryUpper;
     /**
      * アメブの床（境界修正設計書 §9.1.2）。計算機はユーザーが指定したアメブを、余りの都合で減らさない。
      * 境界の行に配る個数は、アメブを使い切る個数（指定の個数を、アメブの残り枠とかけらで縮めた数）より下げない。
