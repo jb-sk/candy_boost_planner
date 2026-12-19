@@ -109,7 +109,7 @@ async function fetchHtml(url, { noCache }) {
   throw new Error(`Gave up after ${MAX_RETRY} attempts: ${url}`);
 }
 
-const SEGMENT_PATTERN = /\{\s*name:\s*("(?:\\.|[^"\\])*")\s*,\s*from:\s*("\d{4}-\d{2}-\d{2}")\s*,\s*to:\s*("\d{4}-\d{2}-\d{2}")\s*,\s*multiplier:\s*([\d.]+)\s*,\s*source:\s*"(wiki|wiki-list|override)"\s*\}/g;
+const SEGMENT_PATTERN = /\{\s*name:\s*("(?:\\.|[^"\\])*")\s*,\s*from:\s*("\d{4}-\d{2}-\d{2}")\s*,\s*to:\s*("\d{4}-\d{2}-\d{2}")\s*,\s*multiplier:\s*([\d.]+)\s*,\s*source:\s*"(wiki|wiki-list|override)"(?:\s*,\s*occurrenceFrom:\s*("\d{4}-\d{2}-\d{2}"))?\s*\}/g;
 
 /**
  * 既存の生成物から、前回までの到達日と睡眠EXP区間を読む。
@@ -125,6 +125,7 @@ export function readExistingGenerated(source) {
     to: JSON.parse(m[3]),
     multiplier: Number(m[4]),
     source: m[5],
+    ...(m[6] ? { occurrenceFrom: JSON.parse(m[6]) } : {}),
   }));
   const historyBody = source.match(/export const eventHistory[^=]*=\s*(\[[\s\S]*?\])\s+as const;/)?.[1];
   const history = historyBody ? JSON.parse(historyBody) : [];
@@ -146,6 +147,159 @@ export function canReuseGroup(existing, latest, group) {
     && compareDates(latest.to, existing.knownThrough) < 0
     && existing.checked.some((entry) => entry.name === latest.name && entry.from === latest.from)
     && !group.some((occurrence) => occurrence.fixed);
+}
+
+/**
+ * 同じWikiページに新しい開催回が足されたとき、旧回の確定済み区間を前回の生成物から引き継ぐ。
+ * 一覧の要約列には日別の複数区間が載らないため、既存区間があれば要約より優先する。
+ */
+export function reusePastOccurrenceSegments(existing, pageName, occurrence) {
+  if (!existing || occurrence.fixed) return [];
+  return existing.segments.filter((segment) => (
+    (segment.name === pageName || segment.name === occurrence.name)
+    && (segment.occurrenceFrom ?? segment.from) === occurrence.from
+    && compareDates(segment.from, occurrence.from) >= 0
+    && compareDates(segment.to, occurrence.to) <= 0
+  ));
+}
+
+/**
+ * 同じWikiページに属する開催回グループから睡眠EXP区間を組み立てる。
+ * `manual`（`events-overrides.json` の `segments[pageName]`）は、期間が収まる開催回単位で適用し、
+ * 他の開催回（最新回のWiki取得や別の過去回）は通常どおり処理する。
+ * `manual` が空配列のときだけはページ全体を「区間なし」とみなす。
+ */
+export async function resolvePageGroupSegments({
+  pageName,
+  group,
+  existing,
+  manual,
+  fetchLatestHtml,
+  parsePage = parseEventPage,
+}) {
+  const rows = [];
+  const warnings = [];
+  let reusedPage = false;
+  let checkedLatest = false;
+  let failed = false;
+
+  if (manual && manual.length === 0) {
+    return { rows, warnings, reusedPage, checkedLatest, failed };
+  }
+
+  const manualByOccurrence = new Map();
+  if (manual) {
+    for (const item of manual) {
+      const owner = group.find((o) => compareDates(o.from, item.from) <= 0 && compareDates(item.to, o.to) <= 0);
+      const row = {
+        name: pageName,
+        from: item.from,
+        to: item.to,
+        multiplier: item.multiplier,
+        source: "override",
+        occurrenceFrom: owner?.from ?? item.from,
+      };
+      if (owner) {
+        const list = manualByOccurrence.get(owner.from) ?? [];
+        list.push(row);
+        manualByOccurrence.set(owner.from, list);
+      } else {
+        rows.push(row);
+      }
+    }
+  }
+
+  // 新しい順に並ぶので先頭が最新回。ページの記述は最新回のもの。
+  const latest = [...group].sort((a, b) => compareDates(b.from, a.from))[0];
+  let latestRows;
+  if (manualByOccurrence.has(latest.from)) {
+    latestRows = manualByOccurrence.get(latest.from);
+  } else {
+    checkedLatest = true;
+    // 前回確認済みで、到達日より前に終わった回は確定済みなので、ページは取らず生成物の区間を引き継ぐ。
+    if (canReuseGroup(existing, latest, group)) {
+      latestRows = existing.segments.filter((segment) => (
+        segment.name === pageName && segment.from >= latest.from && segment.to <= latest.to
+      ));
+      reusedPage = true;
+    } else {
+      // ネットワーク・HTTPエラーは握り潰さず中断し、既存の生成物を壊さない。
+      // パース失敗だけを警告扱いにして次回再取得対象（failed）へ残す。
+      const html = await fetchLatestHtml(latest);
+      let parsed;
+      try {
+        parsed = parsePage(html, latest);
+      } catch (error) {
+        warnings.push(`${pageName}: ${error.message}`);
+        failed = true;
+      }
+      if (parsed) {
+        for (const warning of parsed.warnings) warnings.push(`${pageName}: ${warning}`);
+
+        // 一覧の開催期間と、ページ内の開催履歴表を突き合わせる（Wikiの誤記を検出する）
+        for (const occurrence of group) {
+          if (occurrence.fixed) continue; // periodFixes で確定済み
+          const matched = parsed.historyPeriods.find((p) => p.from === occurrence.from);
+          if (matched && matched.to !== occurrence.to) {
+            warnings.push(
+              `${pageName}: 開催期間が一覧と履歴表で食い違う（${occurrence.from}.. 一覧=${occurrence.to} / 履歴表=${matched.to}）。`
+              + ` events-overrides.json で確定すること`,
+            );
+          }
+        }
+        latestRows = parsed.segments.map((segment) => ({
+          name: pageName, from: segment.from, to: segment.to, multiplier: segment.multiplier, source: "wiki",
+          occurrenceFrom: latest.from,
+        }));
+      } else {
+        latestRows = [];
+      }
+    }
+  }
+
+  rows.push(...latestRows);
+
+  // ページのボーナス記載は最新回のもの。過去回は手動確定 → 既存生成物の引き継ぎ → 一覧のボーナス列 の順で補う
+  // （最新回に睡眠EXPが無くても、過去回の確定済み区間や要約上の睡眠EXPは落とさない）
+  for (const occurrence of group) {
+    if (occurrence.from === latest.from) continue;
+    if (manualByOccurrence.has(occurrence.from)) {
+      rows.push(...manualByOccurrence.get(occurrence.from));
+      continue;
+    }
+    const reused = reusePastOccurrenceSegments(existing, pageName, occurrence);
+    if (reused.length > 0) {
+      rows.push(...reused);
+      if (reused.length > 1 || reused[0].from !== occurrence.from || reused[0].to !== occurrence.to) {
+        warnings.push(
+          `${pageName}: 過去回 ${occurrence.from}..${occurrence.to} の区間を既存生成物から引き継いだ。`
+          + ` --full / verify:events でも再現するため events-overrides.json の segments へ移すこと`,
+        );
+      }
+      continue;
+    }
+    const multiplier = parseSleepExpFromSummary(occurrence.bonusText);
+    if (multiplier === null) {
+      if (latestRows.length > 0) {
+        warnings.push(
+          `${pageName}: 過去回 ${occurrence.from}..${occurrence.to} (${occurrence.name}) の睡眠EXP倍率が一覧に書かれていない。`
+          + ` 最新回は x${latestRows[0].multiplier}。events-overrides.json で確定すること`,
+        );
+      }
+      continue;
+    }
+    rows.push({
+      name: occurrence.name,
+      from: occurrence.from,
+      to: occurrence.to,
+      multiplier,
+      // 期間を periodFixes で訂正した回は、自動取得のままではないことを残す
+      source: occurrence.fixed ? "override" : "wiki-list",
+      occurrenceFrom: occurrence.from,
+    });
+  }
+
+  return { rows, warnings, reusedPage, checkedLatest, failed };
 }
 
 function toAbsoluteUrl(wikiPath) {
@@ -347,6 +501,8 @@ function renderOutput({ sleepExpRows, history, checked, wikiKnownThrough, meta }
       `multiplier: ${row.multiplier}`,
       `source: ${JSON.stringify(row.source)}`,
     ];
+    // 開催回の開始日と区間の開始日が同じ（ほとんどの回）なら省く
+    if (row.occurrenceFrom && row.occurrenceFrom !== row.from) fields.push(`occurrenceFrom: ${JSON.stringify(row.occurrenceFrom)}`);
     return `  { ${fields.join(", ")} },`;
   });
   return `// This file is auto-generated by scripts/generate-events.mjs — do not edit by hand.
@@ -368,6 +524,12 @@ export type SleepExpEventSegment = {
   readonly multiplier: number;
   /** "wiki" = イベントページ, "wiki-list" = 一覧ページ, "override" = scripts/events-overrides.json */
   readonly source: "wiki" | "wiki-list" | "override";
+  /**
+   * この区間が属する開催回の開始ゲーム日。区間の開始日と同じときは省く。
+   * 1開催回に複数の区間がある回（ニューイヤー2027: 開催 12/28〜、睡眠EXPは 1/1 と 1/2..1/3）で、
+   * 年次予測が区間を開催回ごとにまとめて写すために使う。
+   */
+  readonly occurrenceFrom?: string;
 };
 
 export const sleepExpEventSegments: readonly SleepExpEventSegment[] = [
@@ -393,7 +555,8 @@ export type EventHistoryEntry = {
   readonly name: string;
   readonly from: string;
   readonly to: string;
-  readonly sleepExp?: { readonly multiplier: number; readonly from: string; readonly to: string };
+  /** 睡眠EXP区間（開始日順）。1開催回で日付ごとに倍率が変わるときは複数になる（ニューイヤー2027: 1/1 x2, 1/2..1/3 x1.5） */
+  readonly sleepExp?: readonly { readonly multiplier: number; readonly from: string; readonly to: string }[];
   readonly boost?: "mini" | "full";
 };
 
@@ -467,76 +630,18 @@ async function main() {
       continue;
     }
 
-    const manual = overrides.segments[pageName];
-    if (manual) {
-      for (const item of manual) {
-        rows.push({ name: pageName, from: item.from, to: item.to, multiplier: item.multiplier, source: "override" });
-      }
-      continue;
-    }
-
-    // 新しい順に並ぶので先頭が最新回。ページの記述は最新回のもの。
-    const latest = [...group].sort((a, b) => compareDates(b.from, a.from))[0];
-    checkedPaths.add(wikiPath);
-
-    // 前回確認済みで、到達日より前に終わった回は確定済みなので、ページは取らず生成物の区間を引き継ぐ。
-    let latestRows;
-    if (canReuseGroup(existing, latest, group)) {
-      latestRows = existing.segments.filter((segment) => (
-        segment.name === pageName && segment.from >= latest.from && segment.to <= latest.to
-      ));
-      reusedPages++;
-    } else {
-      const html = await fetchHtml(toAbsoluteUrl(wikiPath), args);
-      let parsed;
-      try {
-        parsed = parseEventPage(html, latest);
-      } catch (error) {
-        warnings.push(`${pageName}: ${error.message}`);
-        failedPaths.add(wikiPath);
-        continue;
-      }
-      for (const warning of parsed.warnings) warnings.push(`${pageName}: ${warning}`);
-
-      // 一覧の開催期間と、ページ内の開催履歴表を突き合わせる（Wikiの誤記を検出する）
-      for (const occurrence of group) {
-        if (occurrence.fixed) continue; // periodFixes で確定済み
-        const matched = parsed.historyPeriods.find((p) => p.from === occurrence.from);
-        if (matched && matched.to !== occurrence.to) {
-          warnings.push(
-            `${pageName}: 開催期間が一覧と履歴表で食い違う（${occurrence.from}.. 一覧=${occurrence.to} / 履歴表=${matched.to}）。`
-            + ` events-overrides.json で確定すること`,
-          );
-        }
-      }
-      latestRows = parsed.segments.map((segment) => ({
-        name: pageName, from: segment.from, to: segment.to, multiplier: segment.multiplier, source: "wiki",
-      }));
-    }
-
-    if (latestRows.length === 0) continue;
-    rows.push(...latestRows);
-
-    // ページのボーナス記載は最新回のもの。過去回は一覧のボーナス列から補う
-    for (const occurrence of group) {
-      if (occurrence.from === latest.from) continue;
-      const multiplier = parseSleepExpFromSummary(occurrence.bonusText);
-      if (multiplier === null) {
-        warnings.push(
-          `${pageName}: 過去回 ${occurrence.from}..${occurrence.to} (${occurrence.name}) の睡眠EXP倍率が一覧に書かれていない。`
-          + ` 最新回は x${latestRows[0].multiplier}。events-overrides.json で確定すること`,
-        );
-        continue;
-      }
-      rows.push({
-        name: occurrence.name,
-        from: occurrence.from,
-        to: occurrence.to,
-        multiplier,
-        // 期間を periodFixes で訂正した回は、自動取得のままではないことを残す
-        source: occurrence.fixed ? "override" : "wiki-list",
-      });
-    }
+    const result = await resolvePageGroupSegments({
+      pageName,
+      group,
+      existing,
+      manual: overrides.segments[pageName],
+      fetchLatestHtml: () => fetchHtml(toAbsoluteUrl(wikiPath), args),
+    });
+    if (result.checkedLatest) checkedPaths.add(wikiPath);
+    if (result.reusedPage) reusedPages++;
+    if (result.failed) failedPaths.add(wikiPath);
+    warnings.push(...result.warnings);
+    rows.push(...result.rows);
   }
 
   rows.sort((a, b) => compareDates(a.from, b.from) || a.name.localeCompare(b.name));
@@ -563,8 +668,8 @@ async function main() {
           && (row.name === occurrence.name || row.name === occurrence.wikiPath.replace("/poke_sleep/イベント/", ""))
         ))
         .sort((a, b) => compareDates(a.from, b.from));
-      const sleepExp = candidates[0]
-        ? { multiplier: candidates[0].multiplier, from: candidates[0].from, to: candidates[0].to }
+      const sleepExp = candidates.length > 0
+        ? candidates.map((row) => ({ multiplier: row.multiplier, from: row.from, to: row.to }))
         : undefined;
       if (!sleepExp && !occurrence.boost) return null;
       return {

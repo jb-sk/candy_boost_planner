@@ -406,7 +406,7 @@ export class FineTuneModalPage {
   }
 
   /** 小窓の残りの段の値（アメブ残り・かけら残り・全員のアメ合計） */
-  raiseReportRemaining(key: 'surplus' | 'carryover' | 'boostRemaining' | 'shardsRemaining' | 'candyUsed'): Locator {
+  raiseReportRemaining(key: 'surplus' | 'carryover' | 'boostRemaining' | 'shardsRemaining' | 'universalRemaining' | 'candyUsed'): Locator {
     return this.raiseReport.locator(`[data-testid="fine-tune-raise-report-remaining-item"][data-item="${key}"]`);
   }
 

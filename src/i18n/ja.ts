@@ -690,6 +690,7 @@ export const ja = {
     },
     tags: {
       label: "タグ",
+      untagged: "タグなし",
       manage: "＋タグ管理",
       manageTitle: "カスタムタグ管理",
       namePlaceholder: "新しいタグ名",
@@ -811,6 +812,13 @@ export const ja = {
   },
   help: {
     title: "使い方ガイド",
+    videos: {
+      title: "動画で見る",
+      total: "全{count}本・{duration}",
+      durationMinSec: "{min}分{sec}秒",
+      durationMin: "{min}分",
+      back: "動画一覧へ",
+    },
     results: {
       title: "育成結果の見方",
       target: "目標Lvに必要なアメとかけらの総量",

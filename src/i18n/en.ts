@@ -673,6 +673,7 @@ export const en = {
     },
     tags: {
       label: "Tags",
+      untagged: "Untagged",
       manage: "+ Manage tags",
       manageTitle: "Custom tag management",
       namePlaceholder: "New tag name",
@@ -794,6 +795,13 @@ export const en = {
   },
   help: {
     title: "How to use",
+    videos: {
+      title: "Watch videos",
+      total: "{count} videos · {duration}",
+      durationMinSec: "{min}m {sec}s",
+      durationMin: "{min} min",
+      back: "Back to videos",
+    },
     results: {
       title: "Reading the results",
       target: "Total Candy and Dream Shards needed to reach the target Lv",

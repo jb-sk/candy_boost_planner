@@ -15,7 +15,7 @@ const anniversary: EventHistoryEntry = {
   name: "3周年記念フェスティバル",
   from: "2026-07-13",
   to: "2026-07-26",
-  sleepExp: { multiplier: 1.5, from: "2026-07-13", to: "2026-07-19" },
+  sleepExp: [{ multiplier: 1.5, from: "2026-07-13", to: "2026-07-19" }],
   boost: "mini",
 };
 
@@ -24,7 +24,7 @@ const week: EventHistoryEntry = {
   name: "アニポケコラボウィーク",
   from: "2026-08-17",
   to: "2026-08-23",
-  sleepExp: { multiplier: 1.25, from: "2026-08-17", to: "2026-08-23" },
+  sleepExp: [{ multiplier: 1.25, from: "2026-08-17", to: "2026-08-23" }],
 };
 
 /** 睡眠EXPなし・アメブあり */
@@ -137,8 +137,28 @@ describe("buildEventHistoryView", () => {
       expect(view.groups[0].rows[0].expLines).toEqual([]);
     });
 
+    it("日付ごとに倍率が変わる回は、区間ごとに日付を断り書きにした段を出す（ニューイヤー2027）", () => {
+      const newYear: EventHistoryEntry = {
+        name: "ニューイヤー2027",
+        from: "2026-12-28",
+        to: "2027-01-10",
+        sleepExp: [
+          { multiplier: 2, from: "2027-01-01", to: "2027-01-01" },
+          { multiplier: 1.5, from: "2027-01-02", to: "2027-01-03" },
+        ],
+      };
+
+      expect(build([newYear]).groups[0].rows[0].expLines).toEqual([
+        { tag: "1/1", multiplier: 2, flower: false },
+        { tag: "1/2–1/3", multiplier: 1.5, flower: false },
+      ]);
+      expect(build([newYear], { locale: "en" }).groups[0].rows[0].expLines.map(line => line.tag)).toEqual(["01/01", "01/02–01/03"]);
+      // 睡眠EXPのある回としては1回に数える
+      expect(build([newYear]).counts[0].text).toBe('eventHistory.count:{"sleepExp":1,"boostMini":0,"boostFull":0}');
+    });
+
     it("睡眠EXPが開催期間の末日まで掛かる回には花を出さない（2週目が無い）", () => {
-      const fullSpan: EventHistoryEntry = { ...anniversary, sleepExp: { multiplier: 1.5, from: "2026-07-13", to: "2026-07-26" } };
+      const fullSpan: EventHistoryEntry = { ...anniversary, sleepExp: [{ multiplier: 1.5, from: "2026-07-13", to: "2026-07-26" }] };
       const view = build([fullSpan]);
 
       expect(view.groups[0].rows[0].expLines).toEqual([{ tag: "", multiplier: 1.5, flower: false }]);
@@ -190,8 +210,8 @@ describe("buildEventHistoryView", () => {
   });
 
   it("行のキーは名前と期間で作る（同名で複数回開催されるイベントがある）", () => {
-    const first: EventHistoryEntry = { ...week, name: "ポケモンすくすくウィーク", from: "2026-03-02", to: "2026-03-08", sleepExp: { multiplier: 1.5, from: "2026-03-02", to: "2026-03-08" } };
-    const second: EventHistoryEntry = { ...first, from: "2026-05-11", to: "2026-05-17", sleepExp: { multiplier: 1.5, from: "2026-05-11", to: "2026-05-17" } };
+    const first: EventHistoryEntry = { ...week, name: "ポケモンすくすくウィーク", from: "2026-03-02", to: "2026-03-08", sleepExp: [{ multiplier: 1.5, from: "2026-03-02", to: "2026-03-08" }] };
+    const second: EventHistoryEntry = { ...first, from: "2026-05-11", to: "2026-05-17", sleepExp: [{ multiplier: 1.5, from: "2026-05-11", to: "2026-05-17" }] };
     const view = build([second, first]);
 
     const keys = view.groups[0].rows.map(row => row.key);
@@ -211,14 +231,14 @@ describe("buildEventHistoryView", () => {
     it.each([
       ["周年フェス（睡眠EXPは1週目のみ）", anniversary, true],
       ["花の定義に当たらない名前", { ...anniversary, name: "ながいコラボウィーク" }, false],
-      ["睡眠EXPが末日まで掛かる回", { ...anniversary, sleepExp: { multiplier: 1.5, from: "2026-07-13", to: "2026-07-26" } }, false],
+      ["睡眠EXPが末日まで掛かる回", { ...anniversary, sleepExp: [{ multiplier: 1.5, from: "2026-07-13", to: "2026-07-26" }] }, false],
     ] as const)("%s", (_label, entry, expected) => {
       const view = build([entry]);
       const hasFlowerLine = view.groups[0].rows[0].expLines.some(line => line.flower);
 
       const { segments } = resolveBlueSeedSegments({
         // 計算側は睡眠EXP区間（1週目）を受け取り、その翌日から2週目を数える
-        realSegments: [{ name: entry.name, from: entry.sleepExp!.from, to: entry.sleepExp!.to }],
+        realSegments: [{ name: entry.name, from: entry.sleepExp![0]!.from, to: entry.sleepExp![0]!.to }],
         projectedOccurrences: [],
         flowers,
         weekday: 1,
@@ -227,7 +247,7 @@ describe("buildEventHistoryView", () => {
         until: "2027-12-31",
       });
       // 計算側は2週目の有無を知らない（区間しか持たない）ので、開催期間に2週目があるかで絞る
-      const hasFlowerSegment = segments.length > 0 && entry.sleepExp!.to < entry.to;
+      const hasFlowerSegment = segments.length > 0 && entry.sleepExp![0]!.to < entry.to;
 
       expect(hasFlowerLine).toBe(expected);
       expect(hasFlowerSegment).toBe(expected);

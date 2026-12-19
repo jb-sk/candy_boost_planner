@@ -18,7 +18,7 @@ export const sleepExpEventFlowers = [
   { match: "fixture event", days: 7 },
 ];
 export const eventHistory = [
-  { name: "fixture event", from: "2027-07-12", to: "2027-07-18", sleepExp: { multiplier: 1.5, from: "2027-07-12", to: "2027-07-18" } },
+  { name: "fixture event", from: "2027-07-12", to: "2027-07-18", sleepExp: [{ multiplier: 1.5, from: "2027-07-12", to: "2027-07-18" }] },
   { name: "4周年記念フェスティバル", from: "2028-07-17", to: "2028-07-23", boost: "mini" },
 ];
 export const wikiKnownThrough = "2028-07-23";

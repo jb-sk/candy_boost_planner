@@ -134,7 +134,7 @@ describe("raiseLevels: 本物のストアとソルバー", () => {
     };
   }
 
-  it("7匹の睡眠込みの計画で全533段階の交換内訳を復元し、在庫変更時は解除する", async () => {
+  it("7匹の睡眠込みの計画で全540段階の交換内訳を復元し、在庫変更時は解除する", async () => {
     const store = build({
       boostLimit: 3500, shards: 11_000_000,
       species: [[780, 1065], [214, 787], [248, 2293], [908, 0], [132, 1520], [113, 2768], [71, 1219]],
@@ -162,9 +162,9 @@ describe("raiseLevels: 本物のストアとソルバー", () => {
     const out = await raiseLevels(run);
     if (out.kind !== "raised") throw new Error(out.kind);
     const slider = out.options[0]!.tradeoff!;
-    expect(slider).toMatchObject({ count: 533, index: 0 });
-    expect(universalValue(out.options[0]!.result.summary.universalCandyRemaining)).toBe(999);
-    expect(out.options[0]!.result.summary.dreamShardsRemaining).toBe(2_458_824);
+    expect(slider).toMatchObject({ count: 540, index: 0 });
+    expect(universalValue(out.options[0]!.result.summary.universalCandyRemaining)).toBe(1019);
+    expect(out.options[0]!.result.summary.dreamShardsRemaining).toBe(2_479_450);
     expect(out.options[1]!.tradeoff).toBeUndefined();
     const calls = run.solves();
     let previous = Infinity;
@@ -172,9 +172,9 @@ describe("raiseLevels: 本物のストアとソルバー", () => {
       const option = slider.select(i)!;
       const summary = option.result.summary;
       expect(summary.fullyReachedCount).toBe(7);
-      expect(summary.totalNeed.totalCandyUnits).toBe(13035);
+      expect(summary.totalNeed.totalCandyUnits).toBe(13005);
       expect(option.report.surplus?.after).toBe(0);
-      expect(universalValue(summary.universalCandyRemaining)).toBe(999 - i);
+      expect(universalValue(summary.universalCandyRemaining)).toBe(1019 - i);
       expect(summary.totalDreamShardsUsed).toBeLessThan(previous);
       previous = summary.totalDreamShardsUsed;
     }
@@ -185,10 +185,10 @@ describe("raiseLevels: 本物のストアとソルバー", () => {
     const saved = toRows(JSON.parse(JSON.stringify(store.rows.value)), 2);
     const reloaded = solveOf(store, saved);
     expect(reloaded.summary).toEqual(picked.result.summary);
-    expect(universalValue(reloaded.summary.universalCandyRemaining)).toBe(719);
+    expect(universalValue(reloaded.summary.universalCandyRemaining)).toBe(739);
     const again = await raiseLevels(input(store, 3500, { rows: saved, includeTradeoffs: true }));
     if (again.kind !== "raised") throw new Error(again.kind);
-    expect(again.options[0]!.tradeoff).toMatchObject({ count: 533, index: 280 });
+    expect(again.options[0]!.tradeoff).toMatchObject({ count: 540, index: 280 });
     expect(again.options[0]!.result.summary).toEqual(picked.result.summary);
     store.updateUniversalCandy({ s: 420, m: 109, l: 9 });
     expect(store.evaluateRows(saved).plannerInput!.selectedSupply).toBeUndefined();
@@ -1028,28 +1028,28 @@ describe("raiseLevels: 本物のストアとソルバー", () => {
       store.setRowSleepTarget(store.rows.value[2]!.id, 1000);
       store.setRowSleepTarget(store.rows.value[9]!.id, 2000);
       const initialResult = solveOf(store, store.rows.value);
-      expect(initialResult.summary.dreamShardsRemaining).toBe(1_234_342);
-      expect(initialResult.pokemonResults[6]!.reachableLine).toMatchObject({ level: 49, expInLevel: 818 });
+      expect(initialResult.summary.dreamShardsRemaining).toBe(1_236_046);
+      expect(initialResult.pokemonResults[6]!.reachableLine).toMatchObject({ level: 49, expInLevel: 1118 });
       const run = input(store, 3500, { initialResult, now: () => 0 });
       const out = await raiseLevels(run);
       if (out.kind !== "raised") throw new Error(out.kind);
       // 変更前に時間制限を外して121回再計算した結果。実行時間の代わりに呼び出し回数を検査する。
       expect(run.solves()).toBeLessThanOrEqual(9);
       for (const option of out.options) {
-        const carryover = option.savings[0] === "candy" ? 17 : 11;
+        const carryover = option.savings[0] === "candy" ? 18 : 16;
         expect(option.result.pokemonResults[7]!.reachableLine.surplusCandyValue).toBe(carryover);
         expect(option.report.surplus).toEqual({ before: 0, after: 0 });
         expect(option.report.carryover).toEqual({ before: 0, after: carryover });
       }
       expect(out.options.map(({ result }) => {
         const lines = result.pokemonResults.map(p => p.reachableLine);
-        expect(lines[6]).toMatchObject({ level: 58, expInLevel: 760 });
+        expect(lines[6]).toMatchObject({ level: 58, expInLevel: 1035 });
         expect(lines[9]).toMatchObject({ totalCandyUnitsUsed: 0, expToTarget: 6452, surplusExp: 0 });
         expect(lines.slice(0, 7).every(l => l.surplusCandyValue === 0)).toBe(true);
         return [lines.map(l => l.boostedCandyUnits), lines.reduce((n, l) => n + l.totalCandyUnitsUsed, 0), result.summary.dreamShardsRemaining];
       })).toEqual([
-        [[1, 315, 781, 299, 73, 61, 1325, 0, 0, 0], 7157, 56],
-        [[0, 316, 781, 299, 73, 61, 1325, 0, 0, 0], 7163, 86],
+        [[1, 315, 775, 298, 73, 61, 1331, 0, 0, 0], 7156, 71],
+        [[0, 315, 775, 298, 73, 62, 1331, 0, 0, 0], 7158, 79],
       ]);
     }, 15_000);
 

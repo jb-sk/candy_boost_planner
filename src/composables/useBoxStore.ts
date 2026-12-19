@@ -143,6 +143,7 @@ export function useBoxStore(opts: {
   const favoritesOnly = ref(false);
   const inCalculatorOnly = ref(false);
   const selectedCustomTagIds = ref<string[]>([]);
+  const untaggedOnly = ref(false);
   const calculatorBoxIds = ref<ReadonlySet<string>>(new Set());
 
   const addName = ref("");
@@ -612,7 +613,7 @@ export function useBoxStore(opts: {
     const hasSpecialtyFilter = selectedSpecialties.value.length > 0;
     const hasSubSkillFilter = selectedSubSkillEns.value.length > 0;
     const hasInCalculatorFilter = inCalculatorOnly.value;
-    const hasCustomTagFilter = selectedCustomTagIds.value.length > 0;
+    const hasCustomTagFilter = selectedCustomTagIds.value.length > 0 || untaggedOnly.value;
     if (!hasFavoriteFilter && !hasSpecialtyFilter && !hasSubSkillFilter && !hasInCalculatorFilter && !hasCustomTagFilter) return base;
 
     return base.filter((e) => {
@@ -625,9 +626,11 @@ export function useBoxStore(opts: {
       const specialtyOk = (selectedSpecialties.value as readonly string[]).includes(sp);
       const inCalculatorOk = calculatorBoxIds.value.has(e.id);
       const entryTagIds = new Set(e.tagIds ?? []);
-      const customTagOk = tagJoinMode.value === "and"
-        ? selectedCustomTagIds.value.every((tagId) => entryTagIds.has(tagId))
-        : selectedCustomTagIds.value.some((tagId) => entryTagIds.has(tagId));
+      const customTagOk = untaggedOnly.value
+        ? entryTagIds.size === 0
+        : tagJoinMode.value === "and"
+          ? selectedCustomTagIds.value.every((tagId) => entryTagIds.has(tagId))
+          : selectedCustomTagIds.value.some((tagId) => entryTagIds.has(tagId));
 
       const subEns = decoded?.subSkills?.map((s) => s.nameEn) ?? [];
       const subOk = matchSubSkills(subEns, selectedSubSkillEns.value, subSkillJoinMode.value);
@@ -831,7 +834,11 @@ export function useBoxStore(opts: {
       customTags.value = snapshot.customTags;
       const validTagIds = new Set(snapshot.customTags.map((tag) => tag.id));
       selectedCustomTagIds.value = selectedCustomTagIds.value.filter((id) => validTagIds.has(id));
-      selectedBoxId.value = snapshot.selectedBoxId;
+      if (snapshot.customTags.length === 0) untaggedOnly.value = false;
+      selectedBoxId.value =
+        snapshot.selectedBoxId && filteredBoxEntries.value.some((entry) => entry.id === snapshot.selectedBoxId)
+          ? snapshot.selectedBoxId
+          : null;
       nextTick(() => {
         syncBoxEditSubInputsFromSelected();
       });
@@ -1209,6 +1216,7 @@ export function useBoxStore(opts: {
     recordBox(t("box.undoLabel.tag"));
     customTags.value = customTags.value.filter((tag) => tag.id !== id);
     selectedCustomTagIds.value = selectedCustomTagIds.value.filter((tagId) => tagId !== id);
+    if (customTags.value.length === 0) untaggedOnly.value = false;
     const now = new Date().toISOString();
     boxEntries.value = boxEntries.value.map((entry) => {
       if (!entry.tagIds?.includes(id)) return entry;
@@ -1223,6 +1231,13 @@ export function useBoxStore(opts: {
     if (next.has(id)) next.delete(id);
     else next.add(id);
     selectedCustomTagIds.value = [...next];
+    if (next.size > 0) untaggedOnly.value = false;
+  }
+
+  function toggleUntaggedFilter(): void {
+    const next = !untaggedOnly.value;
+    untaggedOnly.value = next;
+    if (next) selectedCustomTagIds.value = [];
   }
 
   /** 現在の検索・フィルター結果に含まれる個体へ、1回のUndo単位でタグを追加する。 */
@@ -1591,6 +1606,7 @@ export function useBoxStore(opts: {
     favoritesOnly,
     inCalculatorOnly,
     selectedCustomTagIds,
+    untaggedOnly,
 
     // add form
     addName,
@@ -1673,6 +1689,7 @@ export function useBoxStore(opts: {
     deleteCustomTag,
     customTagUsageCount,
     toggleCustomTagFilter,
+    toggleUntaggedFilter,
     assignCustomTagToFiltered,
     toggleSelectedCustomTag,
     maxCustomTagNameLength: MAX_BOX_CUSTOM_TAG_NAME_LENGTH,

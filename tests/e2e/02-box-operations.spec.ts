@@ -468,6 +468,69 @@ test.describe('検索・フィルタ', () => {
     await expect(tagFilter).toHaveCount(0);
   });
 
+  test('「タグなし」でタグ未付与の個体だけ絞り込め、他タグと排他切り替えできる', async ({ page }) => {
+    const initialCount = await boxPanel.boxTiles.count();
+    const filters = page.getByTestId('box-custom-tag-filters');
+    const untaggedButton = page.getByTestId('box-filter-untagged');
+    const bulkToggle = page.getByTestId('box-tag-bulk-toggle');
+
+    // カスタムタグが0個のときは「タグなし」を表示しない
+    await expect(untaggedButton).toHaveCount(0);
+
+    await page.getByTestId('box-tag-manager-toggle').click();
+    const manager = page.getByTestId('box-tag-manager');
+    for (const name of ['アメブ', '育成待ち']) {
+      await page.getByTestId('box-tag-name-input').fill(name);
+      await page.getByTestId('box-tag-add').click();
+    }
+
+    // 「＋一括登録」のすぐ左に「タグなし」が並ぶ
+    await expect(untaggedButton).toHaveText('タグなし');
+    const chipTexts = await filters.locator('.chipBtn__text').allTextContents();
+    expect(chipTexts).toEqual(['アメブ', '育成待ち', 'タグなし', '＋一括登録', '＋タグ管理']);
+    const [untaggedBox, bulkBox] = await Promise.all([untaggedButton.boundingBox(), bulkToggle.boundingBox()]);
+    expect(untaggedBox!.x + untaggedBox!.width).toBeLessThanOrEqual(bulkBox!.x + 1);
+
+    // 1匹だけに「アメブ」を付与する
+    await boxPanel.selectBoxTile(0);
+    await boxPanel.detailPanel.getByRole('button', { name: 'アメブ', exact: true }).click();
+
+    // 「タグなし」で未付与の個体だけ表示される
+    await untaggedButton.click();
+    await expect(untaggedButton).toHaveClass(/chipBtn--on/);
+    await expect(untaggedButton).toHaveAttribute('aria-pressed', 'true');
+    await boxPanel.expectBoxTileCount(initialCount - 1);
+
+    // 他タグを押すと「タグなし」が解除され、そのタグだけ表示される
+    const amebuFilter = filters.getByRole('button', { name: 'アメブ', exact: true });
+    await amebuFilter.click();
+    await expect(amebuFilter).toHaveClass(/chipBtn--on/);
+    await expect(untaggedButton).not.toHaveClass(/chipBtn--on/);
+    await boxPanel.expectBoxTileCount(1);
+
+    // 再び「タグなし」を押すと他タグが解除される
+    await untaggedButton.click();
+    await expect(untaggedButton).toHaveClass(/chipBtn--on/);
+    await expect(amebuFilter).not.toHaveClass(/chipBtn--on/);
+    await boxPanel.expectBoxTileCount(initialCount - 1);
+
+    // すべてのタグを削除すると「タグなし」は消え、全件表示に戻る
+    for (const name of ['アメブ', '育成待ち']) {
+      const item = manager.locator('.boxTagManager__item').filter({ hasText: name });
+      await item.locator('.boxTagManager__delete').click();
+      await item.locator('.boxTagManager__confirm').getByRole('button', { name: 'タグを削除' }).click();
+    }
+    await expect(untaggedButton).toHaveCount(0);
+    await boxPanel.expectBoxTileCount(initialCount);
+
+    // タグを作り直しても「タグなし」はOFFのまま
+    await page.getByTestId('box-tag-name-input').fill('再作成');
+    await page.getByTestId('box-tag-add').click();
+    await expect(untaggedButton).toBeVisible();
+    await expect(untaggedButton).not.toHaveClass(/chipBtn--on/);
+    await boxPanel.expectBoxTileCount(initialCount);
+  });
+
   test('フィルタリング設定の開閉が動作する', async () => {
     // boxAdvancedパネルの開閉を確認
     // 最初に閉じた状態にする

@@ -9,26 +9,22 @@ import { localizeEventName } from "../../src/i18n/eventNames";
 
 describe("generated Sleep EXP event consistency", () => {
   it("keeps every generated Sleep EXP segment represented in eventHistory", () => {
-    const historySleepExp = eventHistory.filter((entry): entry is typeof eventHistory[number] & {
-      sleepExp: { multiplier: number; from: string; to: string };
-    } => entry.sleepExp !== undefined);
+    const historyRanges = eventHistory.flatMap(entry => entry.sleepExp ?? []);
 
-    for (const entry of historySleepExp) {
+    for (const range of historyRanges) {
       expect(sleepExpEventSegments).toContainEqual(expect.objectContaining({
-        from: entry.sleepExp.from,
-        to: entry.sleepExp.to,
-        multiplier: entry.sleepExp.multiplier,
+        from: range.from,
+        to: range.to,
+        multiplier: range.multiplier,
       }));
     }
 
     for (const segment of sleepExpEventSegments) {
-      expect(historySleepExp).toContainEqual(expect.objectContaining({
-        sleepExp: {
-          multiplier: segment.multiplier,
-          from: segment.from,
-          to: segment.to,
-        },
-      }));
+      expect(historyRanges).toContainEqual({
+        multiplier: segment.multiplier,
+        from: segment.from,
+        to: segment.to,
+      });
     }
   });
 
@@ -56,9 +52,11 @@ describe("generated Sleep EXP event consistency", () => {
     // 英語Wikiが追いついていない開催回は未解決のまま日本語名で表示する（設計書 §21.7）。
     // ここで見るのは「開催回は解決済みなのに、区間の表示名が引けない」取りこぼしだけ。
     const isOwnerResolved = (segment: typeof sleepExpEventSegments[number]) => eventHistory.some(entry => (
-      entry.sleepExp?.from === segment.from
-      && entry.sleepExp.to === segment.to
-      && entry.sleepExp.multiplier === segment.multiplier
+      (entry.sleepExp ?? []).some(range => (
+        range.from === segment.from
+        && range.to === segment.to
+        && range.multiplier === segment.multiplier
+      ))
       && `${entry.name}@${entry.from}` in eventNameJaToEnByPeriod
     ));
     for (const segment of sleepExpEventSegments.filter(isOwnerResolved)) {

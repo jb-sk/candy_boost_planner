@@ -436,11 +436,11 @@ function printPendingEventNames() {
 export function attachSleepExpSegmentAliases(eventHistory, sleepExpEventSegments) {
   const aliasesByHistoryKey = new Map();
   for (const segment of sleepExpEventSegments) {
-    const candidates = eventHistory.filter(event => (
-      event.sleepExp?.from === segment.from
-      && event.sleepExp?.to === segment.to
-      && event.sleepExp?.multiplier === segment.multiplier
-    ));
+    const candidates = eventHistory.filter(event => (event.sleepExp ?? []).some(range => (
+      range.from === segment.from
+      && range.to === segment.to
+      && range.multiplier === segment.multiplier
+    )));
     if (candidates.length !== 1) {
       throw new Error(
         `sleepExpEventSegments の開催回を一意に特定できない: ${segment.name}@${segment.from} `

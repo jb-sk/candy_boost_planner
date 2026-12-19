@@ -20,6 +20,7 @@ type NamedSegment = {
   readonly name: string;
   readonly from: string;
   readonly to: string;
+  readonly occurrenceFrom?: string;
 };
 
 /** 花区間が採る出自。元の周年が実か仮かで決まる。 */
@@ -55,14 +56,30 @@ export function resolveBlueSeedSegments(params: {
     ...params.realSegments.map(segment => ({ ...segment, source: "flower" as const })),
     ...params.projectedOccurrences.map(occurrence => ({ ...occurrence, source: "projectedFlower" as const })),
   ];
+  // 1開催回が複数の睡眠EXP区間に分かれているときは、最終区間の終了日から一度だけ花を生やす
+  // （履歴表示の判定と揃え、1週目の途中に花が重ならないようにする）。
+  const latestByOccurrence = new Map<string, {
+    readonly name: string;
+    readonly to: GameDate;
+    readonly source: FlowerSource;
+  }>();
+  for (const event of namedSegments) {
+    const eventTo = normalizeGameDate(event.to);
+    if (!eventTo) continue;
+    const occurrenceStart = normalizeGameDate(event.occurrenceFrom ?? event.from) ?? event.from;
+    const key = `${event.source}|${event.name}|${occurrenceStart}`;
+    const prev = latestByOccurrence.get(key);
+    if (!prev || compareGameDates(eventTo, prev.to) > 0) {
+      latestByOccurrence.set(key, { name: event.name, to: eventTo, source: event.source });
+    }
+  }
   const segments: EventMultiplierSegment[] = [];
   const shifts: BlueSeedShift[] = [];
 
-  for (const event of namedSegments) {
+  for (const event of latestByOccurrence.values()) {
     const flower = resolveFlowerDefinition(event.name, params.flowers);
     if (!flower) continue;
-    const eventTo = normalizeGameDate(event.to);
-    if (!eventTo) continue;
+    const eventTo = event.to;
     const firstFlowerDate = addGameDays(eventTo, 1);
     const flowerTo = addGameDays(eventTo, flower.days);
     if (compareGameDates(firstFlowerDate, params.until) > 0) continue;
