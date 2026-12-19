@@ -56,10 +56,8 @@ export const ROW_H = 42;
 export const TOTAL_ROW_H = 46;
 export const CELL_PAD = 6;
 export const NAME_CELL_PAD = 10;
-/** 睡眠育成を含むLv表記で、端末のフォント幅にかかわらず確保する左右余白。 */
-export const LV_CELL_PAD = 10;
 export const BADGE_PAD_X = 6;
-export const BADGE_GAP = 8;
+export const BADGE_GAP = 4;
 
 export const RANKING_TOTAL_H = 32;
 /** ランキング本文を見出しより少し内側へ入れる。 */
@@ -134,10 +132,10 @@ export function buildFonts(style: ExportImageStyle, pieValue = ""): ExportFonts 
     warning: fontString(weight.strong, 17, body),
     cardLabel: fontString(weight.strong, 13, body),
     cardValue: fontString(weight.emphasis, 29, head),
-    tableHead: fontString(weight.strong, 15, body),
+    tableHead: fontString(weight.strong, 14, body),
     cellName: fontString(weight.strong, 17, body),
     cellNature: fontString(weight.regular, 12, body),
-    cellLv: fontString(weight.regular, 17, body),
+    cellLv: fontString(weight.strong, 17, body),
     cellNum: fontString(weight.regular, 17, body),
     totalNum: fontString(weight.strong, 17, body),
     rankingTotalLabel: fontString(weight.strong, 15, body),
@@ -150,65 +148,19 @@ export function buildFonts(style: ExportImageStyle, pieValue = ""): ExportFonts 
   };
 }
 
-export function levelColumnWidth(rows: readonly { sleepTargetLevel?: number | string }[]): number {
-  return rows.some(row => row.sleepTargetLevel !== undefined) ? 140 : 96;
-}
-
-export const SLEEP_MARK = "zzZ";
-
-export type SleepLevelLineLayout = {
-  levelFont: string;
-  sleepMarkFont: string;
-  markX: number;
-  sleepLevelX: number;
-  totalWidth: number;
-};
-
-function scaleFont(font: string, scale: number): string {
-  return font.replace(/([\d.]+)px/, (_match, size: string) => `${Number(size) * scale}px`);
-}
-
-/** 睡眠育成込みのLv表記を、左右余白を除いた幅へ端末フォントごとに収める。 */
-export function fitSleepLevelLine(
-  candyLevels: string,
-  sleepLevel: string,
-  maxWidth: number,
-  levelFont: string,
-  sleepMarkFont: string,
-  measure: MeasureText,
-): SleepLevelLineLayout {
-  const gapBeforeMark = 7;
-  const gapBeforeLevel = 4;
-  const fixedGapWidth = gapBeforeMark + gapBeforeLevel;
-  const baseTextWidth = measure(candyLevels, levelFont)
-    + measure(SLEEP_MARK, sleepMarkFont)
-    + measure(sleepLevel, levelFont);
-  const scale = baseTextWidth > 0
-    ? Math.min(1, Math.max(0, maxWidth - fixedGapWidth) / baseTextWidth)
-    : 1;
-  const fittedLevelFont = scaleFont(levelFont, scale);
-  const fittedSleepMarkFont = scaleFont(sleepMarkFont, scale);
-  const markX = measure(candyLevels, fittedLevelFont) + gapBeforeMark;
-  const sleepLevelX = markX + measure(SLEEP_MARK, fittedSleepMarkFont) + gapBeforeLevel;
-  return {
-    levelFont: fittedLevelFont,
-    sleepMarkFont: fittedSleepMarkFont,
-    markX,
-    sleepLevelX,
-    totalWidth: sleepLevelX + measure(sleepLevel, fittedLevelFont),
-  };
-}
-
 export type MeasureText = (text: string, font: string) => number;
 
-/** 列幅の fr 比。model.columns（mode により 6/4 列）からそのまま列を作る。 */
-const COLUMN_FR: Record<ExportColumn["key"], number> = {
-  name: 2.25,
-  lv: 0, // Lv は固定幅。残りを他の列で分ける。
-  boost: 1,
-  normal: 1,
-  total: 1,
-  shards: 1.3,
+/** Lv と時間は固定幅。残りを名前・アメ・かけらで分ける。 */
+const COLUMN_SIZE: Record<ExportColumn["key"], { px: number } | { fr: number }> = {
+  name: { fr: 2.4 },
+  start: { px: 52 },
+  fed: { px: 52 },
+  sleep: { px: 76 },
+  final: { px: 52 },
+  boost: { fr: 0.88 },
+  normal: { fr: 1 },
+  total: { fr: 1 },
+  shards: { fr: 1.45 },
 };
 
 export type ExportLayoutColumn = {
@@ -250,6 +202,7 @@ export type ExportLayoutRowMeta = {
   natureLabel?: string;
   natureTone?: ExportNatureTone;
   natureBadgeWidth: number;
+  nameWidth: number;
 };
 
 export type ExportLayoutLegendItem = {
@@ -367,16 +320,21 @@ export function layoutColumns(
   contentWidth: number,
   font: string,
   measure: MeasureText,
-  lvWidth: number,
 ): ExportLayoutColumn[] {
   const n = columns.length;
-  const available = contentWidth - lvWidth - COL_GAP * (n - 1);
-  const sumFr = columns.reduce((s, c) => s + COLUMN_FR[c.key], 0);
+  let available = contentWidth - COL_GAP * (n - 1);
+  let sumFr = 0;
+  for (const col of columns) {
+    const size = COLUMN_SIZE[col.key];
+    if ("px" in size) available -= size.px;
+    else sumFr += size.fr;
+  }
   const result: ExportLayoutColumn[] = [];
   let x = contentX;
   for (const c of columns) {
-    const width = c.key === "lv" ? lvWidth : (COLUMN_FR[c.key] / sumFr) * available;
-    const labelWidth = width - CELL_PAD * 2;
+    const size = COLUMN_SIZE[c.key];
+    const width = "px" in size ? size.px : (size.fr / sumFr) * available;
+    const labelWidth = width - (c.align === "center" ? 6 : CELL_PAD * 2);
     result.push({
       key: c.key,
       x,
@@ -421,12 +379,14 @@ function computeRowMeta(
   return rows.map((r) => {
     let natureBadgeWidth = 0;
     if (r.natureLabel) {
-      natureBadgeWidth = (r.natureTone ? EXPORT_NATURE_MARK_WIDTH : measure(r.natureLabel, fonts.cellNature)) + BADGE_PAD_X * 2;
+      natureBadgeWidth = r.natureTone ? EXPORT_NATURE_MARK_WIDTH : measure(r.natureLabel, fonts.cellNature) + BADGE_PAD_X * 2;
     }
     const budget =
-      nameColWidth - NAME_CELL_PAD - (natureBadgeWidth > 0 ? natureBadgeWidth + BADGE_GAP : 0);
+      nameColWidth - NAME_CELL_PAD * 2 - (natureBadgeWidth > 0 ? natureBadgeWidth + BADGE_GAP : 0);
     return {
-      displayName: ellipsize(measure, r.name, budget, fonts.cellName),
+      // 少しだけ長い名前は横幅を最大15%詰め、それ以上なら省略する。
+      nameWidth: budget,
+      displayName: ellipsize(measure, r.name, budget / 0.85, fonts.cellName),
       natureLabel: r.natureLabel,
       natureTone: r.natureTone,
       natureBadgeWidth,
@@ -473,7 +433,6 @@ export function computeExportImageLayout(
     contentWidth,
     fonts.tableHead,
     measure,
-    levelColumnWidth(model.rows),
   );
   const nameCol = columns.find((c) => c.key === "name")!;
   const rows = computeRowMeta(model.rows, nameCol.width, fonts, measure);

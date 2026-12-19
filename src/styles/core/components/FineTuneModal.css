@@ -204,7 +204,7 @@
 }
 
 /* ===== 表 =====
-   列: 取っ手 | ポケモン | 目標 | 睡眠 | 到達 | アメブ | アメ（アメブのあるスロットは見出し「アメ合計」） | アメ1個あたりのかけら
+   列: 取っ手 | ポケモン | 目標 | 睡眠 | アメ後 | アメブ | アメ（アメブのあるスロットは見出し「アメ合計」） | かけら消費量
    アメブの列はアメブのあるスロットだけ。列の幅は一覧の --ft-cols で決める。
    各列は「最小〇px、余った幅は fr の比で分ける」（2026-11-05。固定幅だと 670px で名前が広すぎ、700px で狭すぎた）。
    最小は中身が収まる幅（680px 未満は以前の固定幅と同じ）。fr の比は最小の幅に合わせ、名前だけ多めに取る。
@@ -212,12 +212,12 @@
    全行が同じ指定なので、列は行どうしでずれない（中身の幅で決まる auto は行ごとにずれるので使わない）
    アメの列は、アメブのあるスロットの見出し「アメ合計」が字間 0.04em で切れないよう 48px */
 .fineTuneModal__list {
-  --ft-cols: minmax(0, 1.5fr) minmax(32px, 0.32fr) minmax(50px, 0.5fr) minmax(32px, 0.32fr) minmax(46px, 0.46fr) minmax(48px, 0.48fr) minmax(64px, 0.64fr);
+  --ft-cols: minmax(0, 1.5fr) minmax(32px, 0.32fr) minmax(50px, 0.5fr) minmax(42px, 0.42fr) minmax(46px, 0.46fr) minmax(48px, 0.48fr) minmax(64px, 0.64fr);
   padding: 0;
 }
 
 .fineTuneModal__list--noBoost {
-  --ft-cols: minmax(0, 1.5fr) minmax(36px, 0.36fr) minmax(56px, 0.56fr) minmax(40px, 0.4fr) minmax(56px, 0.56fr) minmax(72px, 0.72fr);
+  --ft-cols: minmax(0, 1.5fr) minmax(36px, 0.36fr) minmax(56px, 0.56fr) minmax(42px, 0.42fr) minmax(56px, 0.56fr) minmax(72px, 0.72fr);
 }
 
 /* 取っ手（と見出しのその列）は PC幅（680px 以上）だけ。スマホ幅は名前の列を広く取り、名前を長押ししてつかむ */
@@ -243,7 +243,7 @@
 }
 
 /*
- * 見出しの文字（680px 未満）。2026-11-05 に 10.5px から 1px 大きくした（アメ1個あたりかけらの2段は下の --wrap のまま）。
+ * 見出しの文字（680px 未満）。2026-11-05 に 10.5px から 1px 大きくした。
  * 大きくしたぶん、英語の「Goal」が 32px の列に入るよう左右の余白を 4px から 3px に詰めた
  */
 .fineTuneHead__cell {
@@ -270,20 +270,16 @@
   vertical-align: middle;
 }
 
-/* 長い見出し（アメ1個あたりのかけら）は2段。段の中では折り返さない */
-.fineTuneHead__cell--wrap {
-  padding: 2px 2px;
-  font-size: 9px;
-  letter-spacing: 0;
-  line-height: 1.2;
-}
-
 .fineTuneHead__cell--sleep {
   text-align: center;
 }
 
-.fineTuneHead__line {
-  display: block;
+[data-locale="en"] .fineTuneHead__cell--reach {
+  white-space: normal;
+  letter-spacing: 0;
+  font-size: 10.5px;
+  line-height: 13px;
+  padding-left: 0;
 }
 
 .fineTuneRow {
@@ -487,10 +483,32 @@ button.fineTuneRow__cell {
   color: var(--btn-ink);
 }
 
-/* アメ1個あたりのかけら（判断の材料）は、到達より一段控えめにする */
+/* かけら消費量は、アメ後のLvより一段控えめにする */
 .fineTuneRow__cell--shards {
   font-weight: 500;
   color: var(--muted);
+}
+
+/* 桁区切りを含む金額は、名前の列を狭めずに収める。 */
+.fineTuneRow__cell--shards[data-digits="7"],
+.fineTuneRow__cell--shards[data-digits="8"] {
+  padding-left: 0;
+  padding-right: 3px;
+  font-size: 11px;
+}
+
+@media (max-width: 359px) {
+  .fineTuneRow__cell--shards[data-digits="7"],
+  .fineTuneRow__cell--shards[data-digits="8"] {
+    font-size: 10px;
+  }
+}
+
+@media (min-width: 680px) {
+  .fineTuneRow__cell--shards[data-digits="7"],
+  .fineTuneRow__cell--shards[data-digits="8"] {
+    font-size: 14px;
+  }
 }
 
 .fineTuneRow__cell--shards.fineTuneRow__cell--changed {
@@ -854,6 +872,20 @@ button.fineTuneRow__cell {
 .fineTuneEditor__line > * {
   flex: 1 1 auto;
   min-width: 0;
+}
+
+.fineTuneEditor__candyDelta {
+  color: var(--muted);
+  font-size: var(--ft-info-font);
+  font-weight: 600;
+}
+
+.fineTuneEditor__candyDelta strong {
+  margin-left: 8px;
+  color: var(--ink);
+  font-size: 1.2em;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
 
 /* 押す部品の共通の形。影は付けず、下地と枠で見せる */
@@ -2354,6 +2386,16 @@ button.fineTuneRow__cell {
    375px 未満: 名前の列が狭いので、名前は省略せず2行まで折り返す。
    360px 未満: 数字の列と文字を詰めて名前の列を空け、フッターの5つ（元に戻す・やり直す・最適化・キャンセル・OK）を1段に収める */
 @media (max-width: 374px) {
+  [data-locale="en"] .fineTuneHead__cell--name {
+    padding-left: 0;
+    font-size: 10px;
+    letter-spacing: 0;
+  }
+
+  .fineTuneHead__reorderIcon {
+    margin-right: 2px;
+  }
+
   .fineTuneRow__name {
     font-size: 12px;
     line-height: 1.15;
@@ -2379,13 +2421,31 @@ button.fineTuneRow__cell {
   }
 }
 
+@media (max-width: 679px) {
+  /* 320px幅では「アメ合計」4文字で列幅44pxを使い切る。 */
+  [data-locale="ja"] .fineTuneHead__cell--candy {
+    padding: 0;
+    letter-spacing: 0;
+  }
+
+  /* 英語の Pokémon と Goal が幅の広いシステムフォントでも見切れないようにする。 */
+  [data-locale="en"] .fineTuneHead__cell {
+    font-family: Arial, "Liberation Sans", sans-serif;
+  }
+
+  [data-locale="en"] .fineTuneHead__cell--name + .fineTuneHead__cell {
+    padding-left: 0;
+    letter-spacing: 0;
+  }
+}
+
 @media (max-width: 359px) {
   .fineTuneModal__list {
-    --ft-cols: minmax(0, 1.5fr) minmax(26px, 0.32fr) minmax(46px, 0.5fr) minmax(26px, 0.32fr) minmax(44px, 0.46fr) minmax(44px, 0.46fr) minmax(56px, 0.64fr);
+    --ft-cols: minmax(0, 1.5fr) minmax(26px, 0.32fr) minmax(46px, 0.5fr) minmax(37px, 0.42fr) minmax(44px, 0.46fr) minmax(44px, 0.46fr) minmax(56px, 0.64fr);
   }
 
   .fineTuneModal__list--noBoost {
-    --ft-cols: minmax(0, 1.5fr) minmax(30px, 0.36fr) minmax(50px, 0.56fr) minmax(32px, 0.4fr) minmax(50px, 0.56fr) minmax(64px, 0.72fr);
+    --ft-cols: minmax(0, 1.5fr) minmax(30px, 0.36fr) minmax(50px, 0.56fr) minmax(37px, 0.42fr) minmax(50px, 0.56fr) minmax(64px, 0.72fr);
   }
 
   .fineTuneHead,
@@ -2397,11 +2457,6 @@ button.fineTuneRow__cell {
     padding: 0 2px;
     font-size: 11px;
     letter-spacing: 0;
-  }
-
-  .fineTuneHead__cell--wrap {
-    padding: 2px 1px;
-    font-size: 8px;
   }
 
   .fineTuneRow__cell {
@@ -2516,14 +2571,22 @@ button.fineTuneRow__cell {
     min-height: 38px;
   }
 
-  .fineTuneHead__cell,
-  .fineTuneHead__cell--wrap {
+  .fineTuneHead__cell {
     padding: 2px 10px;
     font-size: 13px;
   }
 
   .fineTuneHead__cell--sleep {
     padding: 2px 4px;
+  }
+
+  .fineTuneHead__cell--reach {
+    padding-left: 0;
+  }
+
+  [data-locale="en"] .fineTuneHead__cell--reach {
+    font-size: 13px;
+    line-height: 16px;
   }
 
   .fineTuneRow {

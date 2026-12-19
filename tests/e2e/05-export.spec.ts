@@ -165,15 +165,44 @@ test.describe('05-export A. オーバーレイの開閉', () => {
       );
     });
     expect(centerDelta).toBeLessThanOrEqual(1);
+    const afterCandy = head.getByText('After Candy', { exact: true });
+    for (const width of [1000, 680, 679, 390, 320]) {
+      await page.setViewportSize({ width, height: 844 });
+      await expect(afterCandy).toBeVisible();
+      const smaller = await afterCandy.evaluate(el =>
+        parseFloat(getComputedStyle(el).fontSize) < parseFloat(getComputedStyle(el.parentElement!).fontSize));
+      expect(smaller).toBe(width < 680);
+      expect(await afterCandy.evaluate(el => el.scrollWidth <= el.clientWidth), String(width)).toBe(true);
+    }
   });
 
-  test('1c. スマホ幅ではLvヘッダーを隠してデータ列と揃える', async ({ page }) => {
+  test('1c. スマホでは見出しを先頭の2段にまとめ、資源の値と右端をそろえる', async ({ page }) => {
     await page.setViewportSize({ width: 390, height: 844 });
     await new CalcPanelPage(page).clickExport();
 
     const head = page.getByTestId('listHead');
-    await expect(head.locator('.exportList__lvHead')).toBeHidden();
-    await expect(head.locator('.exportList__col:visible')).toHaveCount(5);
+    const row = page.getByTestId('listRow').first();
+    const labels = head.locator('.exportList__numCol');
+    await expect(labels).toHaveText(['アメブ', '通常アメ', 'アメ合計', 'かけら']);
+    await expect(row).not.toContainText('アメ合計');
+    const total = page.getByTestId('totalRow');
+    await expect(total).not.toContainText('アメ合計');
+    for (const width of [390, 320]) {
+      await page.setViewportSize({ width, height: 844 });
+      const levels = (await head.locator('.exportList__lvHead').boundingBox())!;
+      const totalLabel = (await total.locator('.exportList__totalLabel').boundingBox())!;
+      for (let i = 0; i < 4; i++) {
+        const label = (await labels.nth(i).boundingBox())!;
+        const cell = (await row.locator('.exportList__numCol').nth(i).boundingBox())!;
+        const sum = (await total.locator('.exportList__num').nth(i).boundingBox())!;
+        const value = (await row.locator('.exportList__num').nth(i).boundingBox())!;
+        expect(sum.y + sum.height / 2).toBeCloseTo(totalLabel.y + totalLabel.height / 2, 0);
+        expect(sum.x).toBeGreaterThanOrEqual(totalLabel.x + totalLabel.width);
+        expect(sum.x + sum.width).toBeCloseTo(value.x + value.width, 0);
+        expect(label.y).toBeGreaterThanOrEqual(levels.y + levels.height);
+        expect(label.x + label.width).toBeCloseTo(cell.x + cell.width, 0);
+      }
+    }
   });
 
   test('2. 閉じるボタンでオーバーレイが閉じる', async ({ page }) => {
@@ -533,14 +562,18 @@ test.describe('05-export E. リスト表示', () => {
     await calc.clickExport();
   });
 
-  test('18b. Lv列は左寄せで、見出しと値の左端がそろう', async ({ page }) => {
-    // Lv 列は幅 680px 以上でだけ出る。行ごとに長さが違うので左寄せ
-    await page.setViewportSize({ width: 1000, height: 900 });
-    const head = page.locator('.exportList__lvHead > span');
-    const value = page.getByTestId('listRow').first().locator('.exportList__lvWrap');
-    await expect(value).toBeVisible();
-    const [headBox, valueBox] = [await head.boundingBox(), await value.boundingBox()];
-    expect(valueBox!.x).toBeCloseTo(headBox!.x, 0);
+  test('18b. 現在Lvとアメ後の見出しと数値がそれぞれ中央にそろう', async ({ page }) => {
+    for (const width of [1000, 680, 390, 320]) {
+      await page.setViewportSize({ width, height: 900 });
+      const head = page.locator('.exportList__lvHead > span');
+      const values = page.getByTestId('listRow').first().locator('.exportList__lvVal');
+      await expect(head).toHaveText(['現在Lv', 'アメ後']);
+      for (const i of [0, 1]) {
+        const h = (await head.nth(i).boundingBox())!;
+        const v = (await values.nth(i).boundingBox())!;
+        expect(v.x + v.width / 2).toBeCloseTo(h.x + h.width / 2, 0);
+      }
+    }
   });
 
   test('18. ポケモンリストが表示される', async ({ page }) => {
@@ -645,7 +678,7 @@ test.describe('05-export F. 万能アメランキング', () => {
     expect(totalText).toContain('万能アメ');
   });
 
-  test('26b. EXP性格補正マークがスマホ幅でも表示される', async ({ page }) => {
+  test('26b. 囲いなしのEXP性格補正マークはスマホでは名前の直後、PCでは列の右端に置く', async ({ page }) => {
     await page.setViewportSize({ width: 390, height: 844 });
 
     const natureBadge = page.locator('.exportList__badge--down').first();
@@ -656,20 +689,28 @@ test.describe('05-export F. 万能アメランキング', () => {
     await expect(natureMark).toBeVisible();
     await expect(natureMark).toHaveCSS('width', '18px');
     await expect(natureMark).toHaveCSS('height', '6px');
-    await expect(natureBadge).toHaveCSS('padding', '4px');
     await expect(natureMark).toHaveAttribute('viewBox', '0 0 20 7');
     await expect(natureMark.locator('path')).toHaveAttribute('d', EXPORT_NATURE_MARK_PATH.down);
-    const badgeBackground = await natureBadge.evaluate((element) => {
-      const style = getComputedStyle(element, '::before');
-      return { color: style.backgroundColor, opacity: style.opacity };
-    });
-    expect(badgeBackground.color).not.toBe('rgba(0, 0, 0, 0)');
-    expect(badgeBackground.opacity).toBe('0.11');
-
-    await page.setViewportSize({ width: 768, height: 1024 });
+    for (const width of [320, 390, 679, 680, 768]) {
+      await page.setViewportSize({ width, height: 844 });
+      await expect(natureBadge).toHaveCSS('padding', '0px');
+      await expect(natureBadge).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+      expect(await natureBadge.evaluate(el => getComputedStyle(el, '::before').content)).toBe('none');
+      const gaps = await natureMark.evaluate(mark => {
+        const cell = mark.closest('.exportList__nameCol')!;
+        const name = document.createRange();
+        name.selectNodeContents(cell.querySelector('.exportList__name')!);
+        const rect = mark.getBoundingClientRect();
+        return {
+          afterName: rect.left - name.getBoundingClientRect().right,
+          toEdge: cell.getBoundingClientRect().right - parseFloat(getComputedStyle(cell).paddingRight) - rect.right,
+        };
+      });
+      if (width < 680) expect(gaps.afterName).toBeCloseTo(4, 0);
+      else expect(gaps.toEdge).toBeCloseTo(0, 0);
+    }
     await expect(natureMark).toHaveCSS('width', '22px');
     await expect(natureMark).toHaveCSS('height', '8px');
-    await expect(natureBadge).toHaveCSS('padding', '5px');
   });
 });
 

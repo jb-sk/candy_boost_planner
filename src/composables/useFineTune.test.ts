@@ -1,11 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { effectScope, ref, toRaw } from "vue";
+import { effectScope, nextTick, ref, toRaw } from "vue";
 import type { Composer } from "vue-i18n";
 import { addBoxRow, createCalcStore, fakeIndividualsOf } from "../../tests/helpers/fakeIndividuals";
 import { cancelPersist } from "../persistence/deferredPersist";
 import { calcSleepLandingLevel } from "../domain/level-planner/sleepReachLevel";
 import { solveLevelPlan } from "../domain/level-planner/core/solveLevelPlan";
-import { dreamShardsPerCandy } from "../domain/pokesleep/tables";
 import { getPokemonExpType, getPokemonType } from "../domain/pokesleep/pokemon-names";
 import type { LevelPlannerInput, LevelPlannerResult } from "../domain/level-planner/types";
 import { RAISE_TIME_BUDGET_MS, raiseLevels, type RaiseOption } from "../domain/fine-tune/raise";
@@ -670,24 +669,41 @@ describe("useFineTune（設計書 §10.4）", () => {
     expect(view()).toMatchObject({ candyTargeted: true, exclusion: null });
   });
 
-  it("アメ1個あたりのかけらは到達Lvの値段（ゲームの表）。アメを減らして到達Lvが下がると、値段も下がる", async () => {
+  it("かけら消費量とアメを1個減らしたときの差は、実際に−1した行の計算結果と一致する", async () => {
     const { store, a } = await makeStore("100000000");
-    const { fineTune, runs } = open(store);
-    const view = () => fineTune.rowViews.value.find((r) => r.id === a)!;
-    const plan = store.getPokemonResult(a)!.reachableLine;
-    // Lv ちょうどで止まった行はそのLvへ上がるアメ、Lv の途中で止まった行は次のLvへ向かうアメの値段
-    const priceAt = (line: { level: number; expInLevel: number }) => dreamShardsPerCandy[line.expInLevel === 0 ? line.level : line.level + 1]!;
-    const before = priceAt(plan);
-    expect(view().shardsPerCandy).toEqual({ base: before, value: before });
-    fineTune.dispatch({ kind: "candyStep", rowId: a, by: -200 });
+    const selected = ref<string | null>(null);
+    const { runner, runs } = fakeRunner();
+    const scope = effectScope();
+    const fineTune = scope.run(() => useFineTune(store, {
+      t, createRunner: () => runner, previewDelayMs: 1, candyRowId: () => selected.value,
+    }))!;
+    const view = () => fineTune.rowViews.value.find(r => r.id === a)!;
+    const before = store.getPokemonResult(a)!.reachableLine.dreamShardsUsed;
+    expect(view().shards).toEqual({ base: before, value: before });
+    expect(runs).toHaveLength(0);
+    selected.value = a;
     await vi.waitFor(() => expect(runs).toHaveLength(1));
-    const result = solveLevelPlan(fineTune.evaluated.value!.plannerInput!);
-    runs[0]!.onResult({ result, durationMs: 1 });
-    await vi.waitFor(() => expect(fineTune.stale.value).toBe(false));
-    const line = result.pokemonResults.find((p) => p.pokemonId === a)!.reachableLine;
-    expect(line.level).toBeLessThan(plan.level);
-    expect(view().shardsPerCandy).toEqual({ base: before, value: priceAt(line) });
-    expect(priceAt(line)).toBeLessThan(before);
+    const predict = runs[0]!;
+    predict.onResult({ result: solveLevelPlan(predict.input), durationMs: 1 });
+    const delta = fineTune.candyShardDelta.value!;
+    expect(delta).toBeLessThan(0);
+    expect(fineTune.isEmpty.value).toBe(true);
+    expect(view().shards.value).toBe(before);
+
+    fineTune.dispatch({ kind: "candyStep", rowId: a, by: -1 });
+    await vi.waitFor(() => expect(runs).toHaveLength(2));
+    expect(fineTune.candyShardDelta.value).toBeNull();
+    const actual = runs[1]!;
+    actual.onResult({ result: solveLevelPlan(actual.input), durationMs: 1 });
+    expect(view().shards).toEqual({ base: before, value: before + delta });
+
+    // 別の欄に移ってから届いた先読み結果は出さない。
+    await vi.waitFor(() => expect(runs).toHaveLength(3));
+    selected.value = null;
+    await nextTick();
+    runs[2]!.onResult({ result: solveLevelPlan(runs[2]!.input), durationMs: 1 });
+    expect(fineTune.candyShardDelta.value).toBeNull();
+    scope.stop();
   });
 
   it.each([0, 1])("余り最小のタブ%dを追加計算なしで適用し、通常計算と一致する", async (index) => {

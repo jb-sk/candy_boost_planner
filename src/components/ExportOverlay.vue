@@ -19,8 +19,8 @@
           <div class="exportMeta">
             <div class="exportMonth" :aria-label="exportMonthLabel" data-testid="monthLabel">
               <span class="exportMonth__text">
-                <span class="exportMonth__year">{{ exportYearPartLabel }}</span>
-                <span class="exportMonth__month">{{ exportMonthPartLabel }}</span>
+                <span class="exportMonth__year">{{ preview.yearPartLabel }}</span>
+                <span class="exportMonth__month">{{ preview.monthPartLabel }}</span>
               </span>
             </div>
 
@@ -62,91 +62,55 @@
         <div class="exportCalc">
           <div class="exportSectionTitle"><span>{{ t("calc.export.sectionResources") }}</span></div>
           <button v-if="showNoStockWarning" type="button" class="exportNoStock" @click="emit('open-settings')">{{ t("calc.export.noStockWarning") }}</button>
-          <ExportStatCards :cards="statCards" />
+          <ExportStatCards :cards="preview.statCards" />
 
           <div class="exportSectionTitle"><span>{{ t("calc.export.sectionList") }}</span></div>
-          <div
-            class="exportList"
-            :style="{ '--export-lv-width': levelColumnWidth(rows) + 'px' }"
-            :class="{ 'exportList--normal': !isBoostMode }"
-          >
+          <div class="exportList" :class="{ 'exportList--normal': !isBoostMode, 'exportList--rest': hasRest }">
             <div class="exportList__head" data-testid="listHead">
-              <div class="exportList__col"><span>{{ t("calc.export.colPokemon") }}</span></div>
-              <div class="exportList__col exportList__lvHead"><span>{{ t("calc.export.colLv") }}</span></div>
-              <div v-if="isBoostMode" class="exportList__col u-align-right"><span>{{ t("calc.export.colBoost") }}</span></div>
+              <div class="exportList__col exportList__nameCol">{{ t("calc.export.colPokemon") }}</div>
+              <div class="exportList__col exportList__lvHead">
+                <span
+                  v-for="col in levelColumns"
+                  :key="col.key"
+                  :class="{ 'exportList__compactLabel': locale === 'en' && col.key === 'fed' }"
+                >{{ col.label }}</span>
+              </div>
               <div
-                v-if="isBoostMode"
-                class="exportList__col u-align-right"
-                :class="{ 'exportList__col--multiline': locale === 'en' }"
-              ><span>{{ t("calc.export.colNormal") }}</span></div>
-              <div class="exportList__col u-align-right"><span>{{ t("calc.export.colTotal") }}</span></div>
-              <div
-                class="exportList__col u-align-right"
-                :class="{ 'exportList__col--multiline': locale === 'en' }"
-              ><span>{{ t("calc.export.colShards") }}</span></div>
+                v-for="col in resourceColumns"
+                :key="col.key"
+                class="exportList__col exportList__numCol"
+                :class="{ 'exportList__col--multiline': locale === 'en' && (col.key === 'normal' || col.key === 'shards') }"
+              >{{ col.label }}</div>
             </div>
 
-            <div v-for="row in rows" :key="row.id" class="exportList__row" data-testid="listRow">
+            <div v-for="row in preview.rows" :key="row.id" class="exportList__row" data-testid="listRow">
               <div class="exportList__col exportList__nameCol">
-                <span class="exportList__lvInline">
-                  Lv{{ row.srcLevel }}→{{ row.candyReachLevel ?? row.dstLevel }}
-                  <template v-if="row.sleepTargetLevel !== undefined">
-                    <span class="exportList__sleepMark">{{ SLEEP_MARK }}</span> {{ row.sleepTargetLevel }}
-                  </template>
-                </span>
-                <span class="exportList__name">{{ row.title }}</span>
+                <span class="exportList__name" :title="row.name">{{ row.name }}</span>
                 <ExportNatureBadge v-if="row.natureLabel" :label="row.natureLabel" />
-                <span v-if="row.candySupply" class="exportList__supplyInline">{{ row.candySupply }}</span>
               </div>
               <div class="exportList__col exportList__lvCol">
                 <div class="exportList__lvWrap">
-                  <span class="exportList__lvVal">{{ row.srcLevel }}</span>
-                  <span class="exportList__arrow">→</span>
-                  <span class="exportList__lvVal">{{ row.candyReachLevel ?? row.dstLevel }}</span>
-                  <template v-if="row.sleepTargetLevel !== undefined">
-                    <span class="exportList__sleepMark">{{ SLEEP_MARK }}</span>
-                    <span class="exportList__lvVal">{{ row.sleepTargetLevel }}</span>
+                  <span class="exportList__lvVal exportList__start">{{ row.srcLevel }}</span>
+                  <span class="exportList__lvVal" :class="{ 'exportList__highlight': !hasRest }">{{ row.candyReachLevel }}</span>
+                  <template v-if="hasRest">
+                    <span class="exportList__sleep">
+                      <small v-if="row.islandLabel">{{ row.islandLabel }}</small>
+                      <span>{{ row.restTime }}</span>
+                    </span>
+                    <span class="exportList__lvVal exportList__highlight">{{ row.sleepTargetLevel ?? row.candyReachLevel }}</span>
                   </template>
                 </div>
               </div>
-              <div v-if="isBoostMode" class="exportList__col u-align-right exportList__numCol">
-                <span class="u-mobile-label">{{ t("calc.export.colBoost") }}</span>
-                <span class="exportList__num">{{ fmtNum(row.boostCandy) }}</span>
-              </div>
-              <div v-if="isBoostMode" class="exportList__col u-align-right exportList__numCol">
-                <span class="u-mobile-label">{{ t("calc.export.colNormal") }}</span>
-                <span class="exportList__num">{{ fmtNum(row.normalCandy) }}</span>
-              </div>
-              <div class="exportList__col u-align-right exportList__numCol">
-                <span class="u-mobile-label">{{ t("calc.export.colTotal") }}</span>
-                <span class="exportList__num">{{ fmtNum(row.totalCandy) }}</span>
-              </div>
-              <div class="exportList__col u-align-right exportList__numCol">
-                <span class="u-mobile-label">{{ t("calc.export.colShards") }}</span>
-                <span class="exportList__num">{{ fmtNum(row.shards) }}</span>
+              <div v-for="col in resourceColumns" :key="col.key" class="exportList__col exportList__numCol">
+                <span class="exportList__num" :class="{ 'exportList__highlight': col.key === 'total' }">{{ row[col.field] }}</span>
               </div>
             </div>
 
-            <div class="exportList__row exportList__row--total" aria-label="total" data-testid="totalRow">
-              <div class="exportList__col exportList__nameCol">
-                <span class="exportList__name exportList__totalLabel">{{ t("calc.export.rankingTotal") }}</span>
-              </div>
+            <div class="exportList__row exportList__row--total" :aria-label="preview.sectionLabels.total" data-testid="totalRow">
+              <div class="exportList__col exportList__nameCol exportList__totalLabel">{{ preview.sectionLabels.total }}</div>
               <div class="exportList__col exportList__lvCol"></div>
-              <div v-if="isBoostMode" class="exportList__col u-align-right exportList__numCol">
-                <span class="u-mobile-label">{{ t("calc.export.colBoost") }}</span>
-                <span class="exportList__num">{{ fmtNum(totals.boostCandy) }}</span>
-              </div>
-              <div v-if="isBoostMode" class="exportList__col u-align-right exportList__numCol">
-                <span class="u-mobile-label">{{ t("calc.export.colNormal") }}</span>
-                <span class="exportList__num">{{ fmtNum(totals.normalCandy) }}</span>
-              </div>
-              <div class="exportList__col u-align-right exportList__numCol">
-                <span class="u-mobile-label">{{ t("calc.export.colTotal") }}</span>
-                <span class="exportList__num" data-testid="export-total-row-total-candy">{{ fmtNum(totals.totalCandy) }}</span>
-              </div>
-              <div class="exportList__col u-align-right exportList__numCol">
-                <span class="u-mobile-label">{{ t("calc.export.colShards") }}</span>
-                <span class="exportList__num" data-testid="export-total-row-shards">{{ fmtNum(totals.shards) }}</span>
+              <div v-for="col in resourceColumns" :key="col.key" class="exportList__col exportList__numCol">
+                <span class="exportList__num" :data-testid="col.testId">{{ preview.totalRow[col.field] }}</span>
               </div>
             </div>
           </div>
@@ -245,7 +209,6 @@ import { useI18n } from "vue-i18n";
 import {
   buildExportPieGeometry,
   buildExportImageModel,
-  buildStatCards,
   totalUniversalValue,
   type ExportImageSource,
   type ExportImageTranslate,
@@ -263,8 +226,6 @@ import {
   EXPORT_FONT_WEIGHT_VALUES,
   pieValueSize,
   PIE_HOLE_RATIO,
-  levelColumnWidth,
-  SLEEP_MARK,
 } from "../export/exportImageLayout";
 import ExportStatCards from "./ExportStatCards.vue";
 import { EXPORT_IMAGE_FONT_FAMILY } from "../export/exportImageStyle";
@@ -317,13 +278,29 @@ const isBoostMode = computed(() => props.boostKind !== "none");
 const showNoStockWarning = computed(() => !props.hasCandyStock);
 
 const translate: ExportImageTranslate = (key, params) => (params ? t(key, params) : t(key));
-const statCards = computed(() => buildStatCards(props, fmtNum, translate));
 
 const exportDisplayDate = new Date();
 const exportMonthFormatter = computed(() => new Intl.DateTimeFormat(locale.value, { year: "numeric", month: "short" }));
 const exportMonthLabel = computed(() => exportMonthFormatter.value.format(exportDisplayDate));
-const exportYearPartLabel = computed(() => new Intl.DateTimeFormat(locale.value, { year: "numeric" }).format(exportDisplayDate));
-const exportMonthPartLabel = computed(() => new Intl.DateTimeFormat(locale.value, { month: "short" }).format(exportDisplayDate));
+const preview = computed(() => buildExportImageModel(props, {
+  locale: locale.value,
+  now: exportDisplayDate,
+  t: translate,
+}));
+const levelColumns = computed(() => preview.value.columns.filter(col => col.align === "center"));
+const hasRest = computed(() => levelColumns.value.some(col => col.key === "sleep"));
+
+const resourceColumns = computed(() => {
+  const columns = [];
+  for (const { key, label } of preview.value.columns) {
+    if (key !== "boost" && key !== "normal" && key !== "total" && key !== "shards") continue;
+    const field = key === "shards" ? key : `${key}Candy` as const;
+    const testId = key === "total" ? "export-total-row-total-candy"
+      : key === "shards" ? "export-total-row-shards" : undefined;
+    columns.push({ key, label, field, testId });
+  }
+  return columns;
+});
 
 /** CSV / TSV の表（見出し・行・合計・表全体の情報）。中身は `buildExportTable` が決める */
 function buildCalcExportTable() {

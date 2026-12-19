@@ -506,17 +506,14 @@ export async function raiseLevels(input: RaiseInput): Promise<RaiseOutcome> {
       }
       return !cancelled() && !budgetExceeded();
     };
-    const allocations = await candyAllocations(plan, target.result, selected, movable, checkpoint);
-    if (cancelled()) return { kind: "cancelled" };
-    if (timedOut) return outcome;
     const total = target.report.candyUsed.after;
     const surplus = (r: LevelPlannerResult) => r.pokemonResults.reduce((n, p) => n + p.reachableLine.surplusCandyValue, 0);
-    const remainder = surplus(target.result);
+    const originalSurplus = surplus(target.result);
     const remaining = (r: LevelPlannerResult) => universalValue(r.summary.universalCandyRemaining);
     const minimumRemaining = plannerInput!.selectedSupply?.minimumRemaining
       ?? (optimize ? remaining(initialResult) : Math.min(remaining(initialResult), remaining(target.result)));
     const carryover = totalRemainder(target.result).carryover;
-    function matchesTarget(r: LevelPlannerResult) {
+    function matchesTarget(r: LevelPlannerResult, remainder: number) {
       if (r.summary.totalNeed.totalCandyUnits !== total || surplus(r) !== remainder
         || r.pokemonResults.length !== baseline.length) return false;
       if (partial && totalRemainder(r).carryover !== carryover) return false;
@@ -531,41 +528,53 @@ export async function raiseLevels(input: RaiseInput): Promise<RaiseOutcome> {
       });
     }
     type Choice = Tradeoff & { resolve: () => Pick<Point, "rows" | "result"> | undefined };
-    const points: Choice[] = [];
-    for (const point of [initial, target, ...pool]) {
-      const r = point.result;
-      if (!matchesTarget(r)) continue;
-      points.push({ remaining: remaining(r), shards: r.summary.totalDreamShardsUsed, resolve: () => point });
-    }
-    if (allocations.length) {
-      const { solveSelectedSupply } = await import("../level-planner/core/solveLevelPlan");
-      if (cancelled()) return { kind: "cancelled" };
-      for (const allocation of allocations) {
-        points.push({
-          remaining: allocation.remaining, shards: allocation.shards,
-          resolve() {
-            const boosts = new Map<string, number>();
-            plan.pokemonList.forEach((p, i) => {
-              if (movable.has(p.pokemonId)) boosts.set(p.pokemonId, allocation.boosts[i]);
-            });
-            const rows = withPlannedBoosts(boosts).map((row, i) => movable.has(row.id) ? row : target.rows[i]);
-            const next = deps.evaluateRows(rows, speciesCandy);
-            const actual = next.plannerInput;
-            if (!actual || loweredStockPins(evaluated, next, allVariableIds) !== null) return;
-            const result = solveSelectedSupply({ ...actual, selectedSupply: { rows: allocation.supplies, minimumRemaining, reach } });
-            if (!result || remaining(result) !== allocation.remaining || result.summary.totalDreamShardsUsed !== allocation.shards
-              || !matchesTarget(result)
-              || result.pokemonResults.some((p, i) => p.reachableLine.boostedCandyUnits !== allocation.boosts[i])) return;
-            return { rows, result };
-          },
-        });
+    const frontFor = async (remainder: number) => {
+      const allocations = await candyAllocations(plan, target.result, selected, movable, checkpoint, remainder === 0);
+      if (cancelled() || timedOut) return [];
+      const points: Choice[] = [];
+      for (const point of [initial, target, ...pool]) {
+        const r = point.result;
+        if (!matchesTarget(r, remainder)) continue;
+        points.push({ remaining: remaining(r), shards: r.summary.totalDreamShardsUsed, resolve: () => point });
       }
-    }
-    // 選択後に再度開いたときも、選択前の方向へ戻せるようにする。
-    const front = await tradeoffFront(points, minimumRemaining, checkpoint);
+      if (allocations.length) {
+        const { solveSelectedSupply } = await import("../level-planner/core/solveLevelPlan");
+        if (cancelled()) return [];
+        for (const allocation of allocations) {
+          points.push({
+            remaining: allocation.remaining, shards: allocation.shards,
+            resolve() {
+              const boosts = new Map<string, number>();
+              plan.pokemonList.forEach((p, i) => {
+                if (movable.has(p.pokemonId)) boosts.set(p.pokemonId, allocation.boosts[i]);
+              });
+              const rows = withPlannedBoosts(boosts).map((row, i) => movable.has(row.id) ? row : target.rows[i]);
+              const next = deps.evaluateRows(rows, speciesCandy);
+              const actual = next.plannerInput;
+              if (!actual || loweredStockPins(evaluated, next, allVariableIds) !== null) return;
+              const result = solveSelectedSupply({ ...actual, selectedSupply: { rows: allocation.supplies, minimumRemaining, reach } });
+              if (!result || remaining(result) !== allocation.remaining || result.summary.totalDreamShardsUsed !== allocation.shards
+                || !matchesTarget(result, remainder)
+                || result.pokemonResults.some((p, i) => p.reachableLine.boostedCandyUnits !== allocation.boosts[i])) return;
+              return { rows, result };
+            },
+          });
+        }
+      }
+      // 選択後に再度開いたときも、選択前の方向へ戻せるようにする。
+      return tradeoffFront(points, minimumRemaining, checkpoint);
+    };
+    // 追加探索で時間切れになっても、従来の選択肢を残す。
+    const original = await frontFor(originalSurplus);
     if (cancelled()) return { kind: "cancelled" };
+    if (timedOut) return outcome;
+    // 全員達成時に、万能アメもかけらも増えずに余りを使い切れる場合だけ切り替える。
+    const exact = !partial && originalSurplus > 0 ? await frontFor(0) : [];
+    if (cancelled()) return { kind: "cancelled" };
+    const useExact = exact.some(p => p.remaining >= remaining(target.result) && p.shards <= target.result.summary.totalDreamShardsUsed);
+    const front = useExact ? exact : original;
     if (!front.length) return outcome;
-    if (front.length === 1 && front[0].remaining <= remaining(target.result)
+    if (!useExact && front.length === 1 && front[0].remaining <= remaining(target.result)
       && front[0].shards >= target.result.summary.totalDreamShardsUsed) return outcome;
     const balances = front.map(({ choice: { result } }) => ({
       universal: result.summary.universalCandyRemaining,

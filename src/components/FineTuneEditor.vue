@@ -95,6 +95,7 @@
         :row="row"
         :field="field"
         :stepper="stepper"
+        :candy-shard-delta="candyShardDelta"
         :busy="busy"
         :fmt="fmt"
         @op="relayOp"
@@ -170,6 +171,7 @@ const props = defineProps<{
   field: FineTuneField | null;
   /** 「最適化」を求めている間。どの操作も押せなくする */
   busy: boolean;
+  candyShardDelta: number | null;
   /** 選んだポケモン（何も選んでいないときは設定）が開いた時点から変わっている（リセットで開いた時点へ戻せる） */
   canReset: boolean;
   /** 計算機から削除できる（下書きに2匹以上いる。最後の1匹は外せない） */

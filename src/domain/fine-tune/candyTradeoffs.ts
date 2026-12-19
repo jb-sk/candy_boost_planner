@@ -52,13 +52,14 @@ interface Axis {
 }
 
 function buildAxes(input: LevelPlannerInput, selected: LevelPlannerResult, evaluated: EvaluatedRows,
-  movable: ReadonlySet<string>, sizes: number[], direct: boolean): Axis[] {
+  movable: ReadonlySet<string>, sizes: number[], direct: boolean, exactSupply: boolean): Axis[] {
   const species = { ...selected.summary.speciesCandyRemaining };
   const types = { ...selected.summary.typeCandyRemaining };
   const { s, m } = CANDY_VALUES.type;
   return input.pokemonList.map((p, i) => {
     const line = selected.pokemonResults[i].reachableLine;
-    const { boostedCandyUnits: boost, totalCandyUnitsUsed: candy, surplusCandyValue: surplus } = line;
+    const { boostedCandyUnits: boost, totalCandyUnitsUsed: candy } = line;
+    const surplus = exactSupply ? 0 : line.surplusCandyValue;
     const view = evaluated.byId.get(p.pokemonId)!;
     if (!movable.has(p.pokemonId)) {
       const reserved = line.candyDemandMet && line.effectiveTargetReached ? undefined : line.candySupply;
@@ -269,7 +270,7 @@ async function costTable(axes: Axis[], budget: number, tail: boolean, checkpoint
 }
 
 export async function candyAllocations(input: LevelPlannerInput, selected: LevelPlannerResult,
-  evaluated: EvaluatedRows, movable: ReadonlySet<string>, checkpoint: Checkpoint): Promise<CandyAllocation[]> {
+  evaluated: EvaluatedRows, movable: ReadonlySet<string>, checkpoint: Checkpoint, exactSupply = false): Promise<CandyAllocation[]> {
   if (boostRules[input.boost.kind].expMultiplier !== 2 || movable.size < 2
     || !universalValue(input.candyInventory.universal)
     || input.pokemonList.some((p, i) => p.itemsAllowed === false || !evaluated.byId.has(p.pokemonId)
@@ -281,7 +282,7 @@ export async function candyAllocations(input: LevelPlannerInput, selected: Level
     ? 1 + Math.min(budget, evaluated.byId.get(p.pokemonId)!.fullBoost) : 1);
   const largest = sizes.indexOf(Math.max(...sizes));
   const direct = sizes.reduce((n, size, i) => i === largest ? n : n * size, 1) <= 4096;
-  const axes = buildAxes(input, selected, evaluated, movable, sizes, direct);
+  const axes = buildAxes(input, selected, evaluated, movable, sizes, direct, exactSupply);
   const candidates: CandyAllocation[] = [];
   const offer = (vector: number[]) => {
     const point = allocate(input, axes, vector);

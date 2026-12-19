@@ -11,7 +11,6 @@ import {
   computeExportImageLayout,
   EXPORT_FONT_WEIGHT_VALUES,
   ellipsize,
-  fitSleepLevelLine,
   LOGICAL_WIDTH,
   MAX_CANVAS_AREA,
   MAX_CANVAS_SIDE,
@@ -129,11 +128,11 @@ describe("computeExportImageLayout — 高さ", () => {
 });
 
 describe("computeExportImageLayout — 列", () => {
-  it("boost モードは 6 列で幅合計 + gap が contentWidth に一致する", () => {
+  it("boost モードは 7 列で幅合計 + gap が contentWidth に一致する", () => {
     const layout = layoutFor(3);
-    expect(layout.columns).toHaveLength(6);
+    expect(layout.columns).toHaveLength(7);
     const sum = layout.columns.reduce((s, c) => s + c.width, 0);
-    expect(sum + COL_GAP * 5).toBeCloseTo(LOGICAL_WIDTH - PAD_X * 2, 6);
+    expect(sum + COL_GAP * 6).toBeCloseTo(LOGICAL_WIDTH - PAD_X * 2, 6);
     expect(layout.columns[0].key).toBe("name");
     // name 列が最も広い
     const nameW = layout.columns[0].width;
@@ -144,18 +143,20 @@ describe("computeExportImageLayout — 列", () => {
     }
   });
 
-  it.each(["full", "none"] as const)("睡眠後のLvがあるときだけLv列を広げる (%s)", (boostKind) => {
+  it.each(["full", "none"] as const)("睡眠のある表では時間と最終Lvを追加し、幅を維持する (%s)", (boostKind) => {
     const rows = makeRows(2);
     const compact = layoutFor(2, { boostKind, rows });
     rows[1].sleepTargetLevel = 32;
     const mixed = layoutFor(2, { boostKind, rows });
-    expect(compact.columns[1].width).toBeLessThan(mixed.columns[1].width);
+    expect(mixed.columns.slice(1, 5).map(c => c.key)).toEqual(["start", "fed", "sleep", "final"]);
+    expect(mixed.columns.reduce((sum, c) => sum + c.width, 0)).toBeCloseTo(mixed.contentWidth);
+    expect(compact.columns[1].width).toBe(mixed.columns[1].width);
     expect(compact.columns[0].width).toBeGreaterThan(mixed.columns[0].width);
   });
 
-  it("none モードは 4 列（boost/normal を含まない）", () => {
+  it("none モードは 5 列（boost/normal を含まない）", () => {
     const layout = layoutFor(3, { boostKind: "none" });
-    expect(layout.columns.map((c) => c.key)).toEqual(["name", "lv", "total", "shards"]);
+    expect(layout.columns.map((c) => c.key)).toEqual(["name", "start", "fed", "total", "shards"]);
   });
 
   it("英語の長い列見出しを単語境界で2行にして高さを広げる", () => {
@@ -164,7 +165,8 @@ describe("computeExportImageLayout — 列", () => {
       now: new Date(2026, 6, 19),
       t: (key) => ({
         "calc.export.colPokemon": "Pokémon",
-        "calc.export.colLv": "Level",
+        "calc.export.imageStart": "Start",
+        "calc.export.imageFed": "After Candy",
         "calc.export.colBoost": "Boost",
         "calc.export.colNormal": "Normal candy",
         "calc.export.colTotal": "Total",
@@ -178,32 +180,14 @@ describe("computeExportImageLayout — 列", () => {
           .toBeLessThanOrEqual(col.width - 12);
       }
     }
+    expect(layout.columns.find((col) => col.key === "fed")?.displayLines)
+      .toEqual(["After", "Candy"]);
     expect(layout.columns.find((col) => col.key === "normal")?.displayLines)
       .toEqual(["Normal", "candy"]);
     expect(layout.columns.find((col) => col.key === "shards")?.displayLines)
       .toEqual(["Dream", "Shards"]);
     expect(layout.table.headHeight).toBe(TABLE_HEAD_MULTILINE_H);
     expect(layout.table.headHeight).toBeGreaterThan(TABLE_HEAD_H);
-  });
-});
-
-describe("睡眠育成Lv表記", () => {
-  it("幅の広い端末フォントでも指定幅へ収める", () => {
-    const fitted = fitSleepLevelLine(
-      "63 → 69",
-      "70",
-      100,
-      "600 17px sans-serif",
-      "600 12px sans-serif",
-      (text, font) => {
-        const size = Number(font.match(/([\d.]+)px/)?.[1] ?? 16);
-        return text.length * size;
-      },
-    );
-
-    expect(fitted.totalWidth).toBeLessThanOrEqual(100);
-    expect(fitted.levelFont).not.toBe("600 17px sans-serif");
-    expect(fitted.sleepMarkFont).not.toBe("600 12px sans-serif");
   });
 });
 

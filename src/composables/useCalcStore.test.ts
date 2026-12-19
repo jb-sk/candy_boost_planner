@@ -6273,7 +6273,7 @@ describe("useCalcStore: おひるね島", () => {
   });
 
 
-  it("島の行は画像保存の zzZ のため、島後の目標を sleepTargetLevel に持つ", () => {
+  it("島の行は画像用に預け時間と島後の到達Lvを持つ", () => {
     const store = addRows(2);
     const [napId, plainId] = store.rows.value.map((row) => row.id) as [string, string];
     store.setRowSleepTarget(napId, "napStock");
@@ -6281,6 +6281,9 @@ describe("useCalcStore: おひるね島", () => {
     applyPlanSynchronously(store);
 
     const byId = (id: string) => store.exportRows.value.find((row) => row.id === id)!;
+    expect(byId(napId).restMinutes).toBeGreaterThan(0);
+    expect(byId(napId).restOnIsland).toBe(true);
+    expect(byId(plainId).restMinutes).toBeUndefined();
     expect(byId(napId).sleepTargetLevel).toBe(40);
     expect(byId(plainId).sleepTargetLevel).toBeUndefined();
   });
@@ -6302,11 +6305,12 @@ describe("useCalcStore: おひるね島", () => {
     expect(tableRow.restReachLevel).toBe("40.0");
   });
 
-  it("画像保存の zzZ は目標Lvではなく実際の着地点。アメが足りず睡眠でも届かない行は目標Lvより下を出す", () => {
-    // 睡眠目標 200h の睡眠EXPでは Lv10 → Lv40 に届かない。アメは在庫0で配れない（不足の行）
+  it("画像保存の最終Lvは目標Lvではなく実際の着地点。アメが足りず睡眠でも届かない行は目標Lvより下を出す", () => {
+    // 睡眠目標 200h のうち残り 150h の睡眠EXPでは Lv10 → Lv40 に届かない。アメは在庫0で配れない（不足の行）
     const store = addRows(1);
     const id = store.rows.value[0]!.id;
     store.setRowSleepTargetHours(id, 200);
+    store.setRowSleepHours(id, 50);
     applyPlanSynchronously(store);
 
     const plan = store.getPokemonResult(id)!;
@@ -6321,6 +6325,7 @@ describe("useCalcStore: おひるね島", () => {
     expect(landing.shown).toBe(true);
     const row = store.exportRows.value.find((r) => r.id === id)!;
     expect(row.sleepTargetLevel).toBe(landing.shown ? landing.level : undefined);
+    expect(row.restMinutes).toBe(150 * 60);
     expect(row.sleepTargetLevel).toBeLessThan(40);
     expect(row.dstLevel).toBe(40);
   });

@@ -20,8 +20,10 @@ export type ExportImageRow = {
   dstLevel: number;
   /** 画面・画像に表示する、実際にアメを使い終えた時点の到達Lv。 */
   candyReachLevel?: number;
-  /** 睡眠（・おひるね島）のあとの実際の着地点の Lv（zzZ の後ろ）。目標Lvではない。睡眠・島のEXPが無ければ未指定。 */
+  /** 睡眠（・おひるね島）のあとの実際の着地点の Lv。目標Lvではない。睡眠・島のEXPが無ければ未指定。 */
   sleepTargetLevel?: number;
+  restMinutes?: number;
+  restOnIsland?: boolean;
   boostCandy: number;
   normalCandy: number;
   totalCandy: number;
@@ -103,7 +105,7 @@ export type ExportStatCard = {
 };
 
 export type ExportColumn = {
-  key: "name" | "lv" | "boost" | "normal" | "total" | "shards";
+  key: "name" | "start" | "fed" | "sleep" | "final" | "boost" | "normal" | "total" | "shards";
   label: string;
   align: "left" | "center" | "right";
 };
@@ -117,6 +119,8 @@ export type ExportModelRow = {
   dstLevel: string;
   candyReachLevel: string;
   sleepTargetLevel?: string;
+  restTime: string;
+  islandLabel?: string;
   boostCandy?: string;
   normalCandy?: string;
   totalCandy: string;
@@ -259,12 +263,16 @@ export function buildStatCards(
   return cards;
 }
 
-function buildColumns(isBoostMode: boolean, t: ExportImageTranslate): ExportColumn[] {
+function buildColumns(isBoostMode: boolean, hasRest: boolean, t: ExportImageTranslate): ExportColumn[] {
   const cols: ExportColumn[] = [
     { key: "name", label: t("calc.export.colPokemon"), align: "left" },
-    // Lv は左寄せ（行ごとに「64 → 66 zzZ 67」の長さが違い、中央寄せだと先頭の現在Lvの位置がそろわない）
-    { key: "lv", label: t("calc.export.colLv"), align: "left" },
+    { key: "start", label: t("calc.export.imageStart"), align: "center" },
+    { key: "fed", label: t("calc.export.imageFed"), align: "center" },
   ];
+  if (hasRest) {
+    cols.push({ key: "sleep", label: t("calc.export.imageSleep"), align: "center" });
+    cols.push({ key: "final", label: t("calc.export.imageFinal"), align: "center" });
+  }
   if (isBoostMode) {
     cols.push({ key: "boost", label: t("calc.export.colBoost"), align: "right" });
     cols.push({ key: "normal", label: t("calc.export.colNormal"), align: "right" });
@@ -274,16 +282,27 @@ function buildColumns(isBoostMode: boolean, t: ExportImageTranslate): ExportColu
   return cols;
 }
 
+function formatRestTime(row: ExportImageRow): string {
+  if (!row.restMinutes) return "–";
+  const minutes = Math.round(row.restMinutes);
+  const hours = Math.floor(minutes / 60);
+  const rest = minutes % 60;
+  return (hours ? `${hours}h` : "") + (rest ? `${rest}m` : "");
+}
+
 function buildRows(
   source: ExportImageSource,
   isBoostMode: boolean,
   fmt: (n: number) => string,
+  t: ExportImageTranslate,
 ): ExportModelRow[] {
   return source.rows.map((r) => ({
     id: r.id,
     name: r.title,
     natureLabel: r.natureLabel,
     natureTone: exportNatureTone(r.natureLabel),
+    restTime: formatRestTime(r),
+    islandLabel: r.restOnIsland ? t("calc.export.imageIsland") : undefined,
     srcLevel: String(r.srcLevel),
     dstLevel: String(r.dstLevel),
     candyReachLevel: String(r.candyReachLevel ?? r.dstLevel),
@@ -404,8 +423,8 @@ export function buildExportImageModel(
     },
     noStockWarning: source.hasCandyStock ? undefined : t("calc.export.noStockWarning"),
     statCards: buildStatCards(source, fmt, t),
-    columns: buildColumns(isBoostMode, t),
-    rows: buildRows(source, isBoostMode, fmt),
+    columns: buildColumns(isBoostMode, source.rows.some(row => row.sleepTargetLevel !== undefined), t),
+    rows: buildRows(source, isBoostMode, fmt, t),
     totalRow: buildTotalRow(source, isBoostMode, fmt),
     pie: buildPie(source, fmt, t),
   };

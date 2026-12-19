@@ -10,13 +10,13 @@ export type FineTuneField = 'row' | 'sleep' | 'boost' | 'candy';
 /** 睡眠目標の選択肢（調整バーの data-option） */
 export type FineTuneSleepOption = 'none' | 'h200' | 'h500' | 'h1000' | 'h2000' | 'sleep' | 'nap';
 
-const CELL_TEST_ID: Record<Exclude<FineTuneField, 'row'> | 'target' | 'reach' | 'shardsPerCandy', string> = {
+const CELL_TEST_ID: Record<Exclude<FineTuneField, 'row'> | 'target' | 'reach' | 'shards', string> = {
   target: 'fine-tune-row-target',
   sleep: 'fine-tune-row-sleep',
   boost: 'fine-tune-row-boost',
   candy: 'fine-tune-row-candy',
   reach: 'fine-tune-row-reach',
-  shardsPerCandy: 'fine-tune-row-shards-per-candy',
+  shards: 'fine-tune-row-shards',
 };
 
 export class FineTuneModalPage {

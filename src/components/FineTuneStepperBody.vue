@@ -44,6 +44,15 @@
         @click="emit('op', { kind: 'boostReset', rowId: row.id })"
       >{{ t("calc.fineTune.boostReset") }}</button>
     </div>
+    <div
+      v-else-if="field === 'candy' && candyShardDelta !== null"
+      class="fineTuneEditor__candyDelta"
+      data-testid="fine-tune-candy-delta"
+      aria-live="polite"
+    >
+      {{ t("calc.fineTune.oneLessCandy") }}
+      <strong>{{ t("calc.fineTune.col.shards") }} {{ deltaText(0, candyShardDelta, fmt) ?? "±0" }}</strong>
+    </div>
   </div>
   <div class="fineTuneEditor__line">
     <!-- 減らす3つ・増やす3つは、それぞれ1本の溝（トラック）に並べた鍵の形にする -->
@@ -94,7 +103,7 @@ import type { FineTuneOp } from "../domain/fine-tune/draft";
 import type { FineTuneRowView, MinimizeBlock } from "../domain/fine-tune/rowView";
 import type { HistoryRecordOptions } from "../composables/useHistory";
 import { showToast } from "../composables/useToast";
-import { FINE_TUNE_REASON_TOAST, type FineTuneField, type FineTuneStepper } from "../utils/fineTuneView";
+import { deltaText, FINE_TUNE_REASON_TOAST, type FineTuneField, type FineTuneStepper } from "../utils/fineTuneView";
 import FineTuneLevelField from "./FineTuneLevelField.vue";
 import FineTuneNumberInput from "./FineTuneNumberInput.vue";
 import FineTuneStackedLabel from "./FineTuneStackedLabel.vue";
@@ -108,6 +117,7 @@ const props = defineProps<{
   field: FineTuneField | null;
   stepper: FineTuneStepper;
   busy: boolean;
+  candyShardDelta: number | null;
   fmt: (n: number) => string;
 }>();
 

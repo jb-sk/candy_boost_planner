@@ -56,7 +56,7 @@ describe("buildExportImageModel — 情報同等性とブランド", () => {
     expect(model.monthPartLabel).toBe("Jul");
   });
 
-  it("full モードで brandBoost・6列・boost/normal 値を含む", () => {
+  it("full モードで brandBoost・7列・boost/normal 値を含む", () => {
     const model = buildExportImageModel(makeSource({ boostKind: "full" }), jaPresentation());
     expect(model.brandLabel).toBe("calc.export.brandBoost");
     expect(model.appName).toBe("calc.export.appName");
@@ -66,7 +66,7 @@ describe("buildExportImageModel — 情報同等性とブランド", () => {
     expect(model.monthPartLabel).toBe("7月");
     expect(model.columns.map((c) => c.key)).toEqual([
       "name",
-      "lv",
+      "start", "fed",
       "boost",
       "normal",
       "total",
@@ -80,19 +80,19 @@ describe("buildExportImageModel — 情報同等性とブランド", () => {
     expect(model.totalRow.boostCandy).toBe("50");
   });
 
-  it("mini モードで brandMini・6列を維持する", () => {
+  it("mini モードで brandMini・7列を維持する", () => {
     const model = buildExportImageModel(makeSource({ boostKind: "mini" }), jaPresentation());
     expect(model.brandLabel).toBe("calc.export.brandMini");
     expect(model.planLabel).toBe("calc.export.planMini");
-    expect(model.columns).toHaveLength(6);
+    expect(model.columns).toHaveLength(7);
     expect(model.rows[0].boostCandy).toBeDefined();
   });
 
-  it("none モードで brand・4列・boost/normal を省く", () => {
+  it("none モードで brand・5列・boost/normal を省く", () => {
     const model = buildExportImageModel(makeSource({ boostKind: "none" }), jaPresentation());
     expect(model.brandLabel).toBe("calc.export.brand");
     expect(model.planLabel).toBe("calc.export.plan");
-    expect(model.columns.map((c) => c.key)).toEqual(["name", "lv", "total", "shards"]);
+    expect(model.columns.map((c) => c.key)).toEqual(["name", "start", "fed", "total", "shards"]);
     expect(model.rows[0].boostCandy).toBeUndefined();
     expect(model.rows[0].normalCandy).toBeUndefined();
     expect(model.totalRow.boostCandy).toBeUndefined();
@@ -108,7 +108,7 @@ describe("buildExportImageModel — 情報同等性とブランド", () => {
     expect(model.columns.some((c) => c.label.includes("candySupply"))).toBe(false);
   });
 
-  it("Lv はアメ到達地点と睡眠後の目標を分けて保持する", () => {
+  it("Lv はアメ到達地点と睡眠後の着地点を分けて保持する", () => {
     const source = makeSource();
     source.rows[0] = {
       ...source.rows[0],
@@ -116,6 +116,7 @@ describe("buildExportImageModel — 情報同等性とブランド", () => {
       dstLevel: 70,
       candyReachLevel: 68,
       sleepTargetLevel: 70,
+      restMinutes: 120000,
     };
     const model = buildExportImageModel(source, jaPresentation());
 
@@ -124,13 +125,22 @@ describe("buildExportImageModel — 情報同等性とブランド", () => {
       dstLevel: "70",
       candyReachLevel: "68",
       sleepTargetLevel: "70",
+      restTime: "2000h",
     });
+  });
+
+  it("島の預け時間は分まで残し、睡眠と区別する", () => {
+    const source = makeSource();
+    source.rows[0] = { ...source.rows[0], restOnIsland: true, restMinutes: 125, sleepTargetLevel: 30 };
+    const model = buildExportImageModel(source, jaPresentation());
+    expect(model.rows[0]).toMatchObject({ islandLabel: "calc.export.imageIsland", restTime: "2h5m" });
   });
 
   it("旧データでは最終目標Lvをアメ到達Lvのフォールバックにする", () => {
     const model = buildExportImageModel(makeSource(), jaPresentation());
     expect(model.rows[0].candyReachLevel).toBe("30");
     expect(model.rows[0].sleepTargetLevel).toBeUndefined();
+    expect(model.rows[0].restTime).toBe("–");
   });
 });
 

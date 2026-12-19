@@ -23,7 +23,6 @@ import {
   LEGEND_DETAIL_GROUP_GAP,
   LEGEND_DETAIL_VALUE_GAP,
   LEGEND_INLINE_GAP,
-  LV_CELL_PAD,
   NAME_CELL_PAD,
   PIE_D,
   PIE_HOLE_RATIO,
@@ -31,7 +30,6 @@ import {
   RANKING_CONTENT_PAD_X,
   RANKING_TOTAL_H,
   ROW_H,
-  SLEEP_MARK,
   TABLE_HEAD_H,
   TABLE_HEAD_LINE_H,
   TABLE_HEAD_MULTILINE_PAD_X,
@@ -39,7 +37,6 @@ import {
   TOTAL_ROW_H,
   WARNING_H,
   computeExportImageLayout,
-  fitSleepLevelLine,
   splitLegendDetail,
   type ExportImageLayout,
 } from "./exportImageLayout";
@@ -135,12 +132,14 @@ function drawText(
   color: string,
   align: CanvasTextAlign,
   baseline: CanvasTextBaseline,
+  maxWidth?: number,
 ): void {
   ctx.font = font;
   ctx.fillStyle = color;
   ctx.textAlign = align;
   ctx.textBaseline = baseline;
-  ctx.fillText(s, x, y);
+  if (maxWidth === undefined) ctx.fillText(s, x, y);
+  else ctx.fillText(s, x, y, maxWidth);
 }
 
 function measureTextWidth(ctx: Ctx, text: string, font: string): number {
@@ -171,6 +170,14 @@ function drawNatureMark(
 
 function cellValue(row: ExportModelRow | ExportModelTotalRow, key: ExportColumn["key"]): string {
   switch (key) {
+    case "start":
+      return "srcLevel" in row ? row.srcLevel : "";
+    case "fed":
+      return "candyReachLevel" in row ? row.candyReachLevel : "";
+    case "sleep":
+      return "restTime" in row ? row.restTime : "";
+    case "final":
+      return "candyReachLevel" in row ? row.sleepTargetLevel ?? row.candyReachLevel : "";
     case "boost":
       return row.boostCandy ?? "";
     case "normal":
@@ -340,8 +347,6 @@ function drawColumnLabelX(
   inlinePadding = CELL_PAD,
 ): number {
   if (col.key === "name") return col.x + NAME_CELL_PAD;
-  // Lv の見出しは値（LV_CELL_PAD から描く）と左端をそろえる
-  if (col.key === "lv") return col.x + LV_CELL_PAD;
   if (col.align === "left") return col.x + inlinePadding;
   if (col.align === "right") return col.x + col.width - inlinePadding;
   return col.x + col.width / 2;
@@ -351,7 +356,6 @@ function drawTable(ctx: Ctx, model: ExportImageModel, layout: ExportImageLayout,
   const tb = layout.table;
   drawSectionTitle(ctx, layout, style, tb.titleTop, model.sectionLabels.list);
 
-  const tableBottom = tb.totalRowTop + TOTAL_ROW_H;
   ctx.save();
   ctx.globalAlpha = 0.09;
   ctx.fillStyle = style.accentTint;
@@ -381,7 +385,8 @@ function drawTable(ctx: Ctx, model: ExportImageModel, layout: ExportImageLayout,
   });
 
   const nameCol = layout.columns.find((c) => c.key === "name")!;
-  const lvCol = layout.columns.find((c) => c.key === "lv")!;
+
+  const hasRest = layout.columns.some(col => col.key === "final");
 
   // data rows
   model.rows.forEach((row, i) => {
@@ -391,7 +396,7 @@ function drawTable(ctx: Ctx, model: ExportImageModel, layout: ExportImageLayout,
 
     // name + nature badge
     const nameX = drawColumnLabelX(nameCol);
-    drawText(ctx, meta.displayName, nameX, midY, layout.fonts.cellName, style.ink, "left", "middle");
+    drawText(ctx, meta.displayName, nameX, midY, layout.fonts.cellName, style.ink, "left", "middle", meta.nameWidth);
     if (meta.natureLabel && meta.natureBadgeWidth > 0) {
       const badgeX = nameCol.x + nameCol.width - NAME_CELL_PAD - meta.natureBadgeWidth;
       const natureColor = meta.natureTone === "up"
@@ -399,10 +404,10 @@ function drawTable(ctx: Ctx, model: ExportImageModel, layout: ExportImageLayout,
         : meta.natureTone === "down"
           ? style.natureDown
           : style.muted;
-      fillRoundRect(ctx, badgeX, midY - BADGE_H / 2, meta.natureBadgeWidth, BADGE_H, 4, natureColor, 0.11);
       if (meta.natureTone) {
         drawNatureMark(ctx, meta.natureTone, badgeX + meta.natureBadgeWidth / 2, midY, natureColor);
       } else {
+        fillRoundRect(ctx, badgeX, midY - BADGE_H / 2, meta.natureBadgeWidth, BADGE_H, 4, natureColor, 0.11);
         drawText(
           ctx,
           meta.natureLabel,
@@ -416,37 +421,23 @@ function drawTable(ctx: Ctx, model: ExportImageModel, layout: ExportImageLayout,
       }
     }
 
-    // Lv: アメ到達地点を表示し、睡眠育成がある行だけ睡眠のあとの着地点を zzZ で分ける。左寄せ。
-    const candyLevels = `${row.srcLevel} → ${row.candyReachLevel}`;
-    // 17px の数字を行中央に置き、zzZ も同じベースラインで描く。
-    const levelBaseline = midY + 6.5;
-    const levelX = lvCol.x + LV_CELL_PAD;
-    const fitted = row.sleepTargetLevel === undefined ? undefined : fitSleepLevelLine(
-      candyLevels,
-      row.sleepTargetLevel,
-      lvCol.width - LV_CELL_PAD * 2,
-      layout.fonts.cellLv,
-      layout.fonts.cellNature,
-      (text, font) => measureTextWidth(ctx, text, font),
-    );
-    drawText(ctx, candyLevels, levelX, levelBaseline, fitted?.levelFont ?? layout.fonts.cellLv, style.ink, "left", "alphabetic");
-    if (fitted && row.sleepTargetLevel !== undefined) {
-      drawText(ctx, SLEEP_MARK, levelX + fitted.markX, levelBaseline, fitted.sleepMarkFont, style.accent, "left", "alphabetic");
-      drawText(ctx, row.sleepTargetLevel, levelX + fitted.sleepLevelX, levelBaseline, fitted.levelFont, style.ink, "left", "alphabetic");
-    }
-
-    // numeric columns
     for (const col of layout.columns) {
-      if (col.key === "name" || col.key === "lv") continue;
+      if (col.key === "name") continue;
+      const value = cellValue(row, col.key);
+      const isFinal = col.key === "final" || (col.key === "fed" && !hasRest);
+      const emphasis = isFinal || col.key === "total";
+      if (emphasis) {
+        fillRoundRect(ctx, col.x + 2, top + 5, col.width - 4, ROW_H - 10, 6, style.accentTint, 0.09);
+      }
+      const island = col.key === "sleep" && row.islandLabel;
+      if (island) {
+        drawText(ctx, island, drawColumnLabelX(col), midY - 9, layout.fonts.cellNature, style.muted, "center", "middle");
+      }
       drawText(
-        ctx,
-        cellValue(row, col.key),
-        col.x + col.width - CELL_PAD,
-        midY,
-        layout.fonts.cellNum,
-        style.ink,
-        "right",
-        "middle",
+        ctx, value, drawColumnLabelX(col), island ? midY + 7 : midY,
+        emphasis ? layout.fonts.cellLv : col.key === "sleep" ? layout.fonts.tableHead : layout.fonts.cellNum,
+        col.key === "start" || value === "–" ? style.muted : style.ink,
+        col.align, "middle", col.width - CELL_PAD * 2,
       );
     }
   });
@@ -465,7 +456,7 @@ function drawTable(ctx: Ctx, model: ExportImageModel, layout: ExportImageLayout,
     "middle",
   );
   for (const col of layout.columns) {
-    if (col.key === "name" || col.key === "lv") continue;
+    if (col.align !== "right") continue;
     drawText(
       ctx,
       cellValue(model.totalRow, col.key),
@@ -475,21 +466,15 @@ function drawTable(ctx: Ctx, model: ExportImageModel, layout: ExportImageLayout,
       style.ink,
       "right",
       "middle",
+      col.width - CELL_PAD * 2,
     );
   }
 
-  // 外枠と全セルの縦横罫線。縦線を含め、一覧を読みやすい通常の表として描く。
-  line(ctx, layout.contentX, tb.headTop, layout.contentX + layout.contentWidth, tb.headTop, style.accentTint, 0.38);
-  line(ctx, layout.contentX, tb.firstRowTop, layout.contentX + layout.contentWidth, tb.firstRowTop, style.accentTint, 0.38);
-  model.rows.forEach((_, i) => {
-    const y = tb.firstRowTop + (i + 1) * ROW_H;
-    line(ctx, layout.contentX, y, layout.contentX + layout.contentWidth, y, style.accentTint, 0.28);
-  });
-  line(ctx, layout.contentX, tableBottom, layout.contentX + layout.contentWidth, tableBottom, style.accentTint, 0.38);
-  line(ctx, layout.contentX, tb.headTop, layout.contentX, tableBottom, style.accentTint, 0.38);
-  layout.columns.forEach((col) => {
-    line(ctx, col.x + col.width, tb.headTop, col.x + col.width, tableBottom, style.accentTint, 0.32);
-  });
+  // 行を横に追えるよう、境界は横線だけにする。
+  for (let i = 0; i <= model.rows.length; i++) {
+    const y = tb.firstRowTop + i * ROW_H;
+    line(ctx, layout.contentX, y, layout.contentX + layout.contentWidth, y, style.accentTint, 0.16);
+  }
 }
 
 function drawRanking(ctx: Ctx, model: ExportImageModel, layout: ExportImageLayout, style: ExportImageStyle): void {

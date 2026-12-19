@@ -393,107 +393,211 @@
 
 /* ===== Pokemon list ===== */
 .exportList {
-  --export-list-columns:
-    minmax(0, 2.2fr) repeat(3, minmax(0, 0.9fr)) minmax(0, 1.35fr);
-  display: flex;
-  flex-direction: column;
-  gap: 0;
-  font-size: 13px;
-  padding: 0 0 8px;
+  --level-width: 96px;
+  --level-grid: 1fr 1fr;
+  --resource-grid: minmax(0, 0.88fr) repeat(2, minmax(0, 1fr)) minmax(0, 1.45fr);
+  padding-bottom: 8px;
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+  font-weight: var(--export-font-weight-regular);
+}
+
+.exportList--normal {
+  --resource-grid: minmax(0, 1fr) minmax(0, 1.45fr);
+}
+
+.exportList--rest {
+  --level-width: 196px;
+  --level-grid: 1fr 1fr 1.6fr 1fr;
+}
+
+.exportList__head,
+.exportList__row {
+  display: grid;
+  grid-template-columns: var(--resource-grid);
+  align-items: center;
+  border-bottom: 1px solid rgba(var(--accent-rgb), 0.16);
+  padding: 6px 0;
 }
 
 .exportList__head {
-  display: grid;
-  grid-template-columns: var(--export-list-columns);
-  align-items: stretch;
-  border: 1px solid rgba(var(--accent-rgb), 0.42);
-  background: rgba(var(--accent-rgb), 0.12);
+  background: rgba(var(--accent-rgb), 0.09);
   color: var(--muted);
   font-size: 11px;
   font-weight: var(--export-font-weight-strong);
 }
 
-.exportList--normal {
-  --export-list-columns: minmax(0, 2.4fr) minmax(0, 1fr) minmax(0, 1.35fr);
-}
-
-.exportList__head > .exportList__col {
-  display: flex;
-  align-items: center;
+.exportList__col {
   min-width: 0;
-  padding: 7px 4px;
-  border-right: 1px solid rgba(var(--ink-rgb), 0.14);
-  line-height: 1.35;
-}
-
-.exportList__head > .exportList__col:last-child {
-  border-right: 0;
-}
-
-.exportList__head > .exportList__col:first-child {
-  padding-left: 8px;
-}
-
-.exportList__row {
-  display: grid;
-  grid-template-columns: var(--export-list-columns);
-  gap: 0;
-  padding: 0;
-  align-items: stretch;
-  border: 1px solid rgba(var(--accent-rgb), 0.32);
-  background: var(--paper);
-}
-
-.exportList__row + .exportList__row {
-  border-top: 0;
 }
 
 .exportList__nameCol {
-  grid-column: span 1;
   display: flex;
-  flex-direction: row;
   align-items: center;
-  gap: 1px 4px;
-  flex-wrap: wrap;
-  min-width: 0;
-  overflow: hidden;
-  padding: 8px;
-  border-right: 1px solid rgba(var(--ink-rgb), 0.14);
-}
-
-/* Inline Lv shown only on mobile (before name) */
-.exportList__lvInline {
-  order: 2;
-  flex: 0 0 100%;
-  font-size: 10px;
-  font-weight: var(--export-font-weight-regular);
-  color: var(--muted);
-  white-space: nowrap;
-  min-width: auto;
-  font-variant-numeric: tabular-nums;
+  padding: 0 4px;
 }
 
 .exportList__name {
-  order: 1;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
   font-weight: var(--export-font-weight-strong);
-  flex: 1;
-  font-size: 13px;
   overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
+  overflow-wrap: break-word;
+  min-width: 0;
+  line-height: 1.25;
+}
+
+.exportList__lvHead,
+.exportList__lvWrap {
+  display: grid;
+  grid-template-columns: var(--level-grid);
+  align-items: center;
+  text-align: center;
+}
+
+.exportList__lvHead {
+  line-height: 1.35;
+}
+
+.exportList__lvVal {
+  padding: 4px 0;
+  margin: 0 2px;
+}
+
+.exportList__start,
+.exportList__sleep small {
+  color: var(--muted);
+}
+
+.exportList__sleep {
+  font-size: 12px;
+  line-height: 1.2;
+  white-space: normal;
+  overflow-wrap: break-word;
   min-width: 0;
 }
 
+.exportList__sleep small {
+  display: block;
+  font-size: 11px;
+}
+
+.exportList__numCol {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  text-align: right;
+  padding: 0 2px;
+}
+
+.exportList__num {
+  padding: 2px 4px;
+}
+
+.exportList__highlight {
+  background: rgba(var(--accent-rgb), 0.09);
+  border-radius: 5px;
+  font-weight: var(--export-font-weight-strong);
+}
+
+.exportList__row--total {
+  background: rgba(var(--accent-rgb), 0.11);
+  font-weight: var(--export-font-weight-strong);
+}
+
+.exportList__totalLabel {
+  color: var(--accent);
+}
+
+/* 狭い画面では上段を名前とLv、下段を資源に使う。 */
+@media (max-width: 679.98px) {
+  .exportList__compactLabel {
+    font-size: 0.93em;
+  }
+
+  .exportList:not(.exportList--normal) {
+    --resource-grid: minmax(0, 1.48fr) repeat(2, minmax(0, 1fr)) minmax(0, 1.52fr);
+  }
+
+  .exportList__nameCol,
+  .exportList__lvHead,
+  .exportList__lvCol {
+    grid-area: 1 / 1 / 2 / -1;
+  }
+
+  .exportList__nameCol {
+    margin-right: var(--level-width);
+  }
+
+  .exportList__lvHead,
+  .exportList__lvCol {
+    width: var(--level-width);
+    justify-self: end;
+  }
+
+  .exportList__head {
+    position: -webkit-sticky;
+    position: sticky;
+    top: 0;
+    z-index: 1;
+    background: linear-gradient(rgba(var(--accent-rgb), 0.09), rgba(var(--accent-rgb), 0.09)), var(--paper);
+  }
+
+  .exportList__head .exportList__numCol {
+    align-self: stretch;
+    justify-content: center;
+    margin-top: 6px;
+    padding: 5px 6px 0;
+    border-top: 1px solid rgba(var(--accent-rgb), 0.14);
+  }
+
+  .exportList__row .exportList__numCol {
+    margin-top: 2px;
+  }
+
+  .exportList__row:not(.exportList__row--total) .exportList__num:not(.exportList__highlight) {
+    color: var(--muted);
+  }
+
+  /* 合計ラベルは最初の数値の左に置き、数値の右端は明細とそろえる。 */
+  .exportList__row--total .exportList__lvCol {
+    display: none;
+  }
+
+  .exportList__row--total .exportList__totalLabel,
+  .exportList__row--total .exportList__lvCol + .exportList__numCol {
+    grid-area: 1 / 1 / 2 / 2;
+  }
+
+  .exportList__row--total .exportList__totalLabel {
+    margin-right: 0;
+    justify-self: start;
+  }
+
+  .exportList__row--total .exportList__numCol {
+    margin-top: 0;
+  }
+}
+
+@media (max-width: 359px) {
+  .exportList--rest {
+    --level-width: 176px;
+  }
+
+  .exportList {
+    font-size: 12px;
+  }
+
+  .exportList__head,
+  .exportList__sleep {
+    font-size: 10px;
+  }
+}
+
 .exportList__badge {
-  display: inline-block;
-  position: relative;
-  order: 1;
   flex: 0 0 auto;
-  font-size: 10px;
-  font-weight: var(--export-font-weight-regular);
-  padding: 4px;
-  border-radius: 4px;
-  align-self: center;
+  margin-left: 4px;
 }
 
 .exportList__badgeMark {
@@ -502,19 +606,6 @@
   width: 18px;
   height: 6px;
   fill: currentColor;
-}
-
-.exportList__badge--up::before,
-.exportList__badge--down::before {
-  content: "";
-  position: absolute;
-  top: 0;
-  right: 0;
-  bottom: 0;
-  left: 0;
-  border-radius: inherit;
-  background: currentColor;
-  opacity: 0.11;
 }
 
 .exportList__badge--up {
@@ -526,132 +617,11 @@
 }
 
 .exportList__badge--neutral {
+  font-size: 10px;
+  padding: 4px;
+  border-radius: 4px;
   color: var(--muted);
   background: var(--surface-alt);
-}
-
-.exportList__supplyInline {
-  display: none;
-  align-items: center;
-  max-width: 100%;
-  padding: 1px 5px;
-  border-radius: 3px;
-  background: var(--surface-alt);
-  color: var(--ink);
-  font-size: 11px;
-  font-weight: var(--export-font-weight-regular);
-  white-space: nowrap;
-}
-
-.exportList__lvWrap {
-  display: inline-flex;
-  align-items: baseline;
-  gap: 4px;
-  font-variant-numeric: tabular-nums;
-  font-weight: var(--export-font-weight-regular);
-}
-
-.exportList__sleepMark {
-  color: var(--accent);
-  font-size: 0.72em;
-  font-weight: var(--export-font-weight-strong);
-  letter-spacing: -0.04em;
-  white-space: nowrap;
-}
-
-.exportList__arrow {
-  align-self: center;
-  color: var(--muted);
-  font-size: 13px;
-}
-
-.exportList__col.u-align-right,
-.exportList__col.u-align-center {
-  min-width: 0;
-  text-align: right;
-  display: flex;
-  flex-direction: row;
-  align-items: center;
-  justify-content: flex-end;
-  grid-column: span 1;
-  padding: 8px 4px;
-  border-right: 1px solid rgba(var(--ink-rgb), 0.14);
-}
-
-.exportList__head > .exportList__col--multiline {
-  padding-top: 5px;
-  padding-bottom: 5px;
-}
-
-.exportList__row > .exportList__col:last-child {
-  border-right: 0;
-}
-
-/* Lv column — hidden on mobile, shown at 680px+.
-   Lv のセルには u-align-center を付けない（680px+ の .u-align-center が後ろにあり、中央寄せが勝つ）。 */
-.exportList__col.exportList__lvCol {
-  display: none;
-}
-
-/* Lv は左寄せ（行ごとに長さが違い、中央寄せだと先頭の現在Lvの位置がそろわない。画像も同じ） */
-.exportList__head > .exportList__lvHead {
-  display: none;
-  text-align: left;
-}
-
-.u-mobile-label {
-  display: none;
-  font-size: 11px;
-  color: var(--muted);
-}
-
-.exportList__numCol .exportList__num {
-  font-size: 12px;
-  font-weight: var(--export-font-weight-regular);
-  font-variant-numeric: tabular-nums;
-}
-
-/* Currently unused in template — kept for future extension */
-.exportList__num--danger {
-  color: var(--export-danger);
-  font-weight: var(--export-font-weight-strong);
-}
-
-/* Total row */
-.exportList__row--total {
-  background: rgba(var(--accent-rgb), 0.11);
-  border-color: rgba(var(--accent-rgb), 0.36);
-  font-weight: var(--export-font-weight-strong);
-  padding: 0;
-}
-
-.exportList__row--total .exportList__lvCol {
-  display: none;
-}
-
-.exportList__totalLabel {
-  color: var(--accent);
-}
-
-.exportList__row--total .exportList__numCol {
-  display: flex;
-  flex-direction: row;
-  align-items: center;
-  justify-content: flex-end;
-  grid-column: span 1;
-}
-
-.exportList__row--total .exportList__num {
-  color: var(--ink);
-}
-
-.exportList__row--total .exportList__num--danger {
-  color: var(--export-danger);
-}
-
-.exportList__row--total .u-mobile-label {
-  color: var(--ink);
-  opacity: 0.9;
 }
 
 /* ===== Ranking ===== */
@@ -894,107 +864,32 @@
     min-width: 0;
   }
 
-  .exportList {
-    --export-list-columns:
-      minmax(0, 2.25fr) var(--export-lv-width) repeat(3, minmax(0, 1fr)) minmax(116px, 1.3fr);
-    padding: 0 0 8px;
-    margin: 0;
-    gap: 0;
-  }
-
   .exportRanking {
     margin: 0 -8px 0;
     padding: 0 24px;
   }
 
-  .exportList__head {
-    display: grid;
-    gap: 0;
+  .exportList {
+    font-size: 17px;
+  }
+
+  .exportList--rest {
+    --level-width: 232px;
+  }
+
+  .exportList__head,
+  .exportList__row {
+    grid-template-columns: minmax(0, 2.4fr) var(--level-width) var(--resource-grid);
     padding: 0;
-    font-size: 15px;
-    font-weight: var(--export-font-weight-strong);
-    color: var(--muted);
-    border: 1px solid rgba(var(--accent-rgb), 0.36);
-    background: rgba(var(--accent-rgb), 0.09);
-    align-items: stretch;
+  }
+
+  .exportList__head {
+    font-size: 14px;
   }
 
   .exportList__head > .exportList__col {
-    padding: 10px 12px;
-    border-right: 1px solid rgba(var(--accent-rgb), 0.28);
-  }
-
-  .exportList__head > .exportList__col:last-child {
-    border-right: 0;
-  }
-
-  .exportList__head > .exportList__col:first-child {
-    padding-left: 12px;
-  }
-
-  .exportList__head > .exportList__lvHead {
-    display: flex;
-    align-items: center;
-    justify-content: flex-start;
-  }
-
-  .exportList__row {
-    gap: 0;
-    padding: 0;
-    border-top: 0;
-    border-color: rgba(var(--accent-rgb), 0.32);
-    background: var(--paper);
-  }
-
-  .exportList--normal {
-    --export-list-columns: minmax(0, 2.25fr) var(--export-lv-width) minmax(0, 1fr) minmax(0, 1.3fr);
-  }
-
-  /* Reset mobile overrides on name / lv columns */
-  .exportList__nameCol {
-    grid-column: span 1;
-    flex-direction: row;
-    align-items: baseline;
-    flex-wrap: nowrap;
-    overflow: hidden;
-    min-width: 0;
-    padding: 10px 12px;
-    border-right: 1px solid rgba(var(--accent-rgb), 0.24);
-    border-bottom: 0;
-  }
-
-  .exportList__lvInline {
-    display: none;
-  }
-
-  .exportList__col.exportList__lvCol {
-    display: flex;
-    grid-column: span 1;
-    justify-self: stretch;
-    min-width: 0;
-    align-items: center;
-    justify-content: flex-start;
-    text-align: left;
-    font-size: 17px;
-    padding: 10px 12px;
-    border-right: 1px solid rgba(var(--accent-rgb), 0.24);
-  }
-
-  /* Number columns — single value, right-aligned */
-  .exportList__col.u-align-right {
-    flex-direction: row;
-    align-items: center;
-    text-align: right;
-    justify-content: flex-end;
-    padding: 10px 8px;
-  }
-
-  .exportList__col.u-align-center {
-    flex-direction: row;
-    align-items: center;
-    text-align: center;
-    justify-content: center;
-    padding: 10px 12px;
+    padding-top: 10px;
+    padding-bottom: 10px;
   }
 
   .exportList__head > .exportList__col--multiline {
@@ -1002,57 +897,39 @@
     padding-bottom: 6px;
   }
 
-  .u-mobile-label {
-    display: none;
+  .exportList__nameCol {
+    padding: 9px 6px;
   }
 
-  .exportList__row--total {
-    padding: 0;
-    background: rgba(var(--accent-rgb), 0.11);
-  }
-
-  .exportList__row--total .exportList__lvCol {
-    display: flex;
-  }
-
-  .exportList__row--total .exportList__numCol {
-    flex-direction: row;
-    align-items: center;
-    justify-content: flex-end;
-  }
-
-  /* Enlarge list labels & numbers */
   .exportList__name {
-    order: 0;
-    font-size: 17px;
     flex: 1;
-    min-width: 5em;
   }
 
-  .exportList__supplyInline {
-    display: none;
+  .exportList__numCol {
+    padding: 0 6px;
   }
 
-  .exportList__badge {
-    font-size: 12px;
+  .exportList__num {
+    padding: 4px 0;
+  }
+
+  .exportList__num.exportList__highlight {
+    width: 100%;
+    padding-right: 4px;
+    margin-right: -4px;
+  }
+
+  .exportList__sleep {
+    font-size: 14px;
+  }
+
+  .exportList__badge--neutral {
     padding: 5px;
   }
 
   .exportList__badgeMark {
     width: 22px;
     height: 8px;
-  }
-
-  .exportList__arrow {
-    font-size: 13px;
-  }
-
-  .exportList__numCol .exportList__num {
-    font-size: 17px;
-  }
-
-  .exportList__lvCol {
-    font-size: 17px;
   }
 
   .exportRanking__total {
@@ -1131,10 +1008,22 @@
   }
 }
 
-/* 6列表示の最小幅でも「通常アメ」「アメ合計」を1行に収める。 */
-@media (min-width: 680px) and (max-width: 739px) {
-  .exportList:not(.exportList--normal) .exportList__col.u-align-right {
-    padding-left: 3px;
-    padding-right: 3px;
+@media (min-width: 680px) and (max-width: 759px) {
+  .exportList {
+    font-size: 15px;
+  }
+
+  .exportList--rest {
+    --level-width: 202px;
+  }
+
+  .exportList__head,
+  .exportList__sleep {
+    font-size: 12px;
+  }
+
+  .exportList__numCol {
+    padding-left: 4px;
+    padding-right: 4px;
   }
 }

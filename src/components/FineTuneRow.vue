@@ -141,9 +141,10 @@
 
     <span
       class="fineTuneRow__cell fineTuneRow__cell--result fineTuneRow__cell--shards"
-      :class="{ 'fineTuneRow__cell--changed': changed(row.shardsPerCandy) }"
-      data-testid="fine-tune-row-shards-per-candy"
-    >{{ valueText(row.shardsPerCandy) }}</span>
+      :class="{ 'fineTuneRow__cell--changed': changed(row.shards) }"
+      :data-digits="String(row.shards.value ?? 0).length"
+      data-testid="fine-tune-row-shards"
+    >{{ valueText(row.shards) }}</span>
   </div>
 </template>
 
@@ -159,7 +160,7 @@ import LevelPicker from "./LevelPicker.vue";
 /**
  * シンプルの1行。数字だけを1行に並べ、押した欄（睡眠・アメブ・アメ）を下の調整バー（FineTuneEditor）で動かす。
  * 目標Lvは押すとその場で Lvピッカーを開く（調整バーは使わない）。動かせない欄を押したときは、行の詳細（理由）を開く。計算は持たず、`FineTuneRowView` の値を出すだけ。
- * 結果から出す欄（到達・使えたアメ・到達Lvでのアメ1個のかけら）は、計算中は薄くする。
+ * 結果から出す欄（アメ後のLv・使えたアメ・かけら消費量）は、計算中は薄くする。
  */
 const props = defineProps<{
   row: FineTuneRowView;
