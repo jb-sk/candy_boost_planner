@@ -542,8 +542,8 @@ test.describe('12-fine-tune（PC）', () => {
     const reachedBefore = await fineTune.reachedCount();
     const boosts = async () => Promise.all((await fineTune.rows.all()).map((row) => fineTune.boostValue(row)));
     const boostsBefore = await boosts();
-    // アメ1個あたりのかけら（使うかけら ÷ 使うアメ）
-    expect(await fineTune.cellNumber(pikachu, 'shardsPerCandy')).toBeGreaterThan(0);
+    // このポケモンのかけら消費量
+    expect(await fineTune.cellNumber(pikachu, 'shards')).toBeGreaterThan(0);
     // 届かない行と動かす行があるので、押せる見た目。文言は「最適化」とキラキラ
     await expect(fineTune.raiseButton).not.toHaveAttribute('aria-disabled', 'true');
     await expect(fineTune.raiseButton).toHaveText('最適化');
@@ -1024,18 +1024,45 @@ test.describe('12-fine-tune（PC）', () => {
     });
   }
 
+  for (const [locale, label] of [['ja', 'アメ後'], ['en', 'After Candy']]) {
+    test(`「${label}」の見出しがスマホ幅からPC幅まで切れずに表示される`, async ({ page }) => {
+      const { fineTune } = await setupScenario(page, ALL_REACHED);
+      if (locale === 'en') {
+        await page.evaluate(() => localStorage.setItem('candy-boost-planner:lang', 'en'));
+        await page.reload();
+      }
+      await fineTune.open();
+      const heading = fineTune.list.locator('.fineTuneHead__cell--reach');
+      await expect(heading).toHaveText(label);
+      for (const width of [320, 360, 390, 679, 680, 1000]) {
+        await page.setViewportSize({ width, height: 840 });
+        const smaller = await heading.evaluate(el =>
+          parseFloat(getComputedStyle(el).fontSize) < parseFloat(getComputedStyle(el.previousElementSibling!).fontSize));
+        expect(smaller).toBe(locale === 'en' && width < 680);
+        const overflow = await fineTune.list.locator('.fineTuneHead__cell').evaluateAll(cells => cells.filter(el => el.textContent?.trim()).map(el => {
+          const range = document.createRange();
+          range.selectNodeContents(el);
+          const text = range.getBoundingClientRect();
+          const cell = el.getBoundingClientRect();
+          return { label: el.textContent, left: cell.left - text.left, right: text.right - cell.right, height: el.scrollHeight - el.clientHeight };
+        }).filter(item => item.left > 0 || item.right > 0 || item.height > 0));
+        expect(overflow, String(width)).toEqual([]);
+      }
+    });
+  }
+
   test('睡眠: 目標の右隣の睡眠の列に睡眠目標が出て、調整バーで 200h〜2000h・睡眠・おひるね島とアメ在庫・チケットを選べ、適用で計算機へ移る', async ({ page }) => {
     const { calc, fineTune } = await setupScenario(page, ALL_REACHED);
     await fineTune.open();
     await fineTune.waitForSettled();
     const hitokage = fineTune.rowByName('ヒトカゲ');
     const pikachu = fineTune.rowByName('ピカチュウ');
-    // 列の並び: 目標 → 睡眠 → 到達。睡眠目標の無い行は「-」
+    // 列の並び: 目標 → 睡眠 → アメ後。睡眠目標の無い行は「-」
     const head = (await fineTune.list.locator('.fineTuneHead .fineTuneHead__cell').allTextContents()).map((s) => s.trim());
-    expect(head.slice(2, 5)).toEqual(['目標', '睡眠', '到達']);
+    expect(head.slice(2, 5)).toEqual(['目標', '睡眠', 'アメ後']);
     await expect(fineTune.cell(pikachu, 'sleep')).toHaveText('-');
 
-    // 時間: 1000h。到達はアメで届くLv（睡眠のぶん目標より下）、詳細は「到達Lv（あとEXP）」と「睡眠到達Lv」
+    // 時間: 1000h。アメ後はアメで届くLv（睡眠のぶん目標より下）、詳細は「到達Lv（あとEXP）」と「睡眠到達Lv」
     await fineTune.chooseSleep(hitokage, 'h1000');
     await expect(fineTune.cell(hitokage, 'sleep')).toHaveText('1000h');
     await expect(fineTune.cell(hitokage, 'sleep')).toHaveClass(/fineTuneRow__cell--changed/);
@@ -1442,14 +1469,101 @@ test.describe('12-fine-tune（PC）', () => {
     await expect(fineTune.removeButton).toBeDisabled();
   });
 
+  for (const boostKind of ['full', 'none'] as const) {
+    test(`睡眠ありの目標Lv指定から個数指定に変わるときもかけら差額が一致する（${boostKind}）`, async ({ page }) => {
+      const { fineTune } = await setupScenario(page, {
+        boostKind, shards: '12000000', rows: [{ name: 'ピカチュウ', dst: 70, candy: '99999' }],
+      });
+      await fineTune.open();
+      const row = fineTune.rows.first();
+      await fineTune.chooseSleep(row, 'h1000');
+      await fineTune.waitForSettled();
+      const candy = await fineTune.candyValue(row);
+      const before = await fineTune.cellNumber(row, 'shards');
+      await fineTune.select(row, 'candy');
+      const delta = page.getByTestId('fine-tune-candy-delta').locator('strong');
+      await expect(delta).toHaveText(/かけら -[0-9,]+/);
+      expect(await fineTune.targetLevel(row)).toBe(70);
+      const displayed = Number((await delta.innerText()).replace(/[^0-9-]/g, ''));
+      await fineTune.step(-1);
+      await fineTune.waitForSettled();
+      expect(await fineTune.candyValue(row)).toBe(candy - 1);
+      await expect(fineTune.cell(row, 'sleep')).toHaveText('1000h');
+      expect(await fineTune.targetLevel(row)).toBe(69);
+      expect(await fineTune.cellNumber(row, 'reach')).toBeLessThan(69);
+      expect(await fineTune.cellNumber(row, 'shards')).toBe(before + displayed);
+      await fineTune.step(1);
+      await fineTune.waitForSettled();
+      expect(await fineTune.targetLevel(row)).toBe(70);
+      expect(await fineTune.cellNumber(row, 'shards')).toBe(before);
+    });
+
+    test(`アメ合計のかけら差額は「−1」後の消費量と一致する（${boostKind}）`, async ({ page }) => {
+      const { fineTune } = await setupScenario(page, {
+        boostKind, shards: '12000000', rows: [{ name: 'ピカチュウ', dst: 70, candy: '99999' }],
+      });
+      await fineTune.open();
+      const row = fineTune.rows.first();
+      const shards = fineTune.cell(row, 'shards');
+      const delta = page.getByTestId('fine-tune-candy-delta');
+      await expect(fineTune.list.locator('.fineTuneHead__cell').last()).toHaveText('かけら');
+      await fineTune.select(row, 'candy');
+      await expect(delta).toContainText(/かけら -[0-9,]+/);
+      for (const width of [320, 360, 390, 680, 1000]) {
+        await page.setViewportSize({ width, height: 840 });
+        expect(await shards.evaluate(el => {
+          const text = document.createRange();
+          text.selectNodeContents(el);
+          return text.getBoundingClientRect().left >= el.getBoundingClientRect().left;
+        }), String(width)).toBe(true);
+      }
+      for (let i = 0; i < 2; i++) {
+        await expect(delta).toContainText(/かけら -[0-9,]+/);
+        const before = await fineTune.cellNumber(row, 'shards');
+        const displayed = Number((await delta.locator('strong').innerText()).replace(/[^0-9-]/g, ''));
+        await fineTune.step(-1);
+        await fineTune.waitForSettled();
+        expect(await fineTune.cellNumber(row, 'shards')).toBe(before + displayed);
+      }
+      // 残り1個を減らすと、その行の全消費量が浮く。アメブの場合は倍率込み。
+      await fineTune.typeValue(1);
+      await fineTune.waitForSettled();
+      if (boostKind === 'full') expect(await fineTune.boostValue(row)).toBe(1);
+      const lastCost = await fineTune.cellNumber(row, 'shards');
+      await expect(delta.locator('strong')).toHaveText(`かけら -${lastCost}`);
+      await fineTune.step(-1);
+      await fineTune.waitForSettled();
+      await expect(delta).toHaveCount(0);
+      await expect(shards).toHaveText('0');
+    });
+  }
+
+  test('かけら差額は在庫不足で実使用が変わらないときはゼロ、他の欄では非表示', async ({ page }) => {
+    const { fineTune } = await setupScenario(page, {
+      boostKind: 'none', shards: '12000000', rows: [{ name: 'ピカチュウ', dst: 40, candy: '1' }],
+    });
+    await fineTune.open();
+    const row = fineTune.rows.first();
+    await fineTune.setValue(row, 'candy', 10);
+    await fineTune.waitForSettled();
+    const delta = page.getByTestId('fine-tune-candy-delta');
+    await expect(delta).toContainText('かけら ±0');
+    const before = await fineTune.cellNumber(row, 'shards');
+    await fineTune.step(-1);
+    await fineTune.waitForSettled();
+    expect(await fineTune.cellNumber(row, 'shards')).toBe(before);
+    await fineTune.select(row, 'row');
+    await expect(delta).toHaveCount(0);
+  });
+
   test('アメ: 欄を押して数を変えると個数指定になり、計算機と同じくアメブも別に動かせる。元の数に戻すと戻る。目標Lvは個数指定を上書きする。適用で計算機の個数指定へ移る', async ({ page }) => {
     const { calc, fineTune } = await setupScenario(page, ALL_REACHED);
     await fineTune.open();
     await fineTune.waitForSettled();
     const pikachu = fineTune.rowByName('ピカチュウ');
     const candy = await fineTune.candyValue(pikachu);
-    // 今のLvでアメ1個に要るかけら（Lv10 から上げるアメの値段）
-    expect(await fineTune.cellNumber(pikachu, 'shardsPerCandy')).toBeGreaterThan(0);
+    // アメを使った合計のかけら
+    expect(await fineTune.cellNumber(pikachu, 'shards')).toBeGreaterThan(0);
 
     await fineTune.select(pikachu, 'candy');
     // アメの欄では注意書きを出さない
@@ -1925,7 +2039,7 @@ test.describe('12-fine-tune（スマホ幅）', () => {
         expect(rowBox.height).toBeLessThan(56);
         expect(rowBox.y + rowBox.height).toBeLessThanOrEqual(listBox.y + listBox.height + 1);
         const boxes = [];
-        for (const testId of ['fine-tune-row-name', 'fine-tune-row-target', 'fine-tune-row-sleep', 'fine-tune-row-reach', 'fine-tune-row-boost', 'fine-tune-row-candy', 'fine-tune-row-shards-per-candy']) {
+        for (const testId of ['fine-tune-row-name', 'fine-tune-row-target', 'fine-tune-row-sleep', 'fine-tune-row-reach', 'fine-tune-row-boost', 'fine-tune-row-candy', 'fine-tune-row-shards']) {
           boxes.push((await row.getByTestId(testId).boundingBox())!);
         }
         for (let j = 1; j < boxes.length; j += 1) {
@@ -1935,7 +2049,7 @@ test.describe('12-fine-tune（スマホ幅）', () => {
         }
         expect(boxes[boxes.length - 1]!.x + boxes[boxes.length - 1]!.width).toBeLessThanOrEqual(viewport.width + 1);
         // 数字の欄の文字が欄からはみ出していない
-        for (const testId of ['fine-tune-row-sleep', 'fine-tune-row-boost', 'fine-tune-row-candy', 'fine-tune-row-shards-per-candy']) {
+        for (const testId of ['fine-tune-row-sleep', 'fine-tune-row-boost', 'fine-tune-row-candy', 'fine-tune-row-shards']) {
           const clipped = await row.getByTestId(testId).evaluate((el) => el.scrollWidth - el.clientWidth);
           expect(clipped, testId).toBeLessThanOrEqual(0);
         }

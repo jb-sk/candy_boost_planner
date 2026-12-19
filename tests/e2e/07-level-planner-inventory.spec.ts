@@ -124,13 +124,17 @@ test.describe('07-level-planner-inventory', () => {
     const level = Number((await calc.getRowSleepReachLevel(row)).match(/^約(\d+)/)![1]);
     expect(level).toBeLessThan(60);
 
-    // 育成プランの zzZ も目標Lv（60）ではなく、実際の着地点を出す（寝れば届くと読めないように）
+    // 育成プランの最終Lv も目標Lv（60）ではなく、実際の着地点を出す（寝れば届くと読めないように）
     await calc.clickExport();
     const lvWrap = page.getByTestId('listRow').first().locator('.exportList__lvWrap');
-    await expect(lvWrap.locator('.exportList__sleepMark')).toHaveText('zzZ');
+    await expect(lvWrap.locator('.exportList__sleep')).toHaveText('2000h');
     await expect(lvWrap.locator('.exportList__lvVal').last()).toHaveText(String(level));
-    await page.setViewportSize({ width: 375, height: 800 });
-    await expect(page.getByTestId('listRow').first().locator('.exportList__lvInline .exportList__sleepMark')).toBeVisible();
+    for (const width of [680, 375, 320]) {
+      await page.setViewportSize({ width, height: 800 });
+      await expect(lvWrap.locator('.exportList__sleep')).toBeVisible();
+      await expect(lvWrap.locator('.exportList__highlight')).toHaveText(String(level));
+      expect(await page.locator('.exportList').evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+    }
   });
 
   test('レベルピッカーは律速要因を文字で示す（かけら律速）', async ({ page }) => {

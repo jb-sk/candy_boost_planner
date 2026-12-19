@@ -63,14 +63,10 @@
             <span class="fineTuneHead__cell fineTuneHead__cell--name"><svg class="fineTuneHead__reorderIcon" data-testid="fine-tune-head-reorder-icon" viewBox="0 0 16 17" width="9" height="10"><path d="M4.5 5.5L8 2 11.5 5.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><path d="M4.5 11.5L8 15 11.5 11.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>{{ t("calc.fineTune.col.pokemon") }}</span>
             <span class="fineTuneHead__cell">{{ t("calc.fineTune.col.target") }}</span>
             <span class="fineTuneHead__cell fineTuneHead__cell--sleep">{{ t("calc.fineTune.col.sleep") }}</span>
-            <span class="fineTuneHead__cell">{{ t("calc.fineTune.col.reach") }}</span>
+            <span class="fineTuneHead__cell fineTuneHead__cell--reach">{{ t("calc.fineTune.col.reach") }}</span>
             <span v-if="fineTune.hasBoost.value" class="fineTuneHead__cell">{{ t("calc.fineTune.col.boost") }}</span>
-            <span class="fineTuneHead__cell">{{ fineTune.hasBoost.value ? t("calc.fineTune.col.candyTotal") : t("calc.fineTune.col.candy") }}</span>
-            <!-- 長い見出しなので、狭い幅でも崩れないよう2段に分けて置く -->
-            <span class="fineTuneHead__cell fineTuneHead__cell--wrap">
-              <span class="fineTuneHead__line">{{ t("calc.fineTune.col.shardsPerCandyLine1") }}</span>
-              <span class="fineTuneHead__line">{{ t("calc.fineTune.col.shardsPerCandyLine2") }}</span>
-            </span>
+            <span class="fineTuneHead__cell fineTuneHead__cell--candy">{{ fineTune.hasBoost.value ? t("calc.fineTune.col.candyTotal") : t("calc.fineTune.col.candy") }}</span>
+            <span class="fineTuneHead__cell">{{ t("calc.fineTune.col.shards") }}</span>
           </div>
           <FineTuneRow
             v-for="(row, i) in fineTune.rowViews.value"
@@ -96,6 +92,7 @@
         <FineTuneEditor
           :key="selectedRow !== null && selected !== null ? `${selectedRow.id}:${selected.field}` : 'idle'"
           :row="selectedRow"
+          :candy-shard-delta="fineTune.candyShardDelta.value"
           :field="selected?.field ?? null"
           :busy="fineTune.raising.value"
           :can-reset="canReset"
@@ -208,7 +205,11 @@ const emit = defineEmits<{
 
 const { t } = useI18n();
 const calc = props.calc;
-const fineTune = useFineTune(calc, { t });
+const selected = ref<{ rowId: string; field: FineTuneField } | null>(null);
+const fineTune = useFineTune(calc, {
+  t,
+  candyRowId: () => selected.value?.field === "candy" ? selected.value.rowId : null,
+});
 
 const modalRef = ref<HTMLElement | null>(null);
 useFocusTrap(modalRef);
@@ -217,7 +218,6 @@ const discardConfirmRef = ref<InstanceType<typeof InlineConfirm> | null>(null);
 const listRef = ref<HTMLElement | null>(null);
 
 // ===== 選んだ欄（同じ欄をもう一度押すと閉じる） =====
-const selected = ref<{ rowId: string; field: FineTuneField } | null>(null);
 const selectedRow = computed(() => {
   const s = selected.value;
   return s === null ? null : fineTune.rowViews.value.find((row) => row.id === s.rowId) ?? null;

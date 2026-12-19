@@ -217,6 +217,8 @@ export type CalcExportRow = {
    * 目標Lvではない（不足で目標に届かない行に目標Lvを出すと、寝れば届くと読めてしまう）。
    */
   sleepTargetLevel?: number;
+  restMinutes?: number;
+  restOnIsland?: boolean;
   boostCandy: number;
   normalCandy: number;
   totalCandy: number;
@@ -3732,27 +3734,42 @@ export function useCalcStore(opts: {
 
   /**
    * 睡眠（・おひるね島）のあとの実際の着地点。目標Lvに届くかどうかに関係なく返す（`calcSleepLandingLevel`）。
-   * 寝る（預ける）予定が無い行は null。育成プランの画像（zzZ）と CSV / TSV で共通。
+   * 寝る（預ける）予定が無い行は null。育成プランの画像と CSV / TSV で共通。
    *
    * これから得るEXP:
    * - 数値の睡眠目標: 睡眠目標の時間ぶん（`rowSleepExp`）
    * - 睡眠・アメ在庫＋睡眠: 目標Lvに届くまで寝るので残EXPそのもの（睡眠時間を求められない行は 0）
    * - おひるね島: 島で得るEXP
    */
-  function rowSleepLandingFor(r: CalcRow, p: PokemonPlanResult): { level: number; tenths: number | null } | null {
+  function rowSleepLandingFor(r: CalcRow, p: PokemonPlanResult) {
     const expToTarget = p.shortage.expToTarget;
     const rest = sleepTargetTraits(r).rest;
-    const gainedExp = rest === "napIsland" ? calcNapIslandTimeFor(r, expToTarget).napGainedExp
-      : rest !== "sleep" ? 0
-      : r.sleepTargetHours !== undefined ? rowSleepExp(r)
-      : isSleepPlan(calcSleepTimeFor(r, expToTarget)) ? expToTarget : 0;
+    let gainedExp: number;
+    let minutes: number;
+    if (rest === "napIsland") {
+      const nap = calcNapIslandTimeFor(r, expToTarget);
+      gainedExp = nap.napGainedExp;
+      minutes = nap.minutes;
+    } else if (rest !== "sleep") {
+      return null;
+    } else if (r.sleepTargetHours !== undefined) {
+      const sleep = rowMarkForSleep(r);
+      if (!sleep) return null;
+      gainedExp = sleep.mark.sleepExp;
+      minutes = sleep.remainingHours * 60;
+    } else {
+      const sleep = calcSleepTimeFor(r, expToTarget);
+      if (!isSleepPlan(sleep)) return null;
+      gainedExp = expToTarget;
+      minutes = sleep.totalMinutes;
+    }
     const landing = calcSleepLandingLevel({
       reachedLevel: p.reachableLine.level,
       reachedExpInLevel: p.reachableLine.expInLevel,
       sleepExp: gainedExp,
       expType: r.expType,
     });
-    return landing.shown ? { level: landing.level, tenths: landing.tenths } : null;
+    return landing.shown ? { level: landing.level, tenths: landing.tenths, minutes, onIsland: rest === "napIsland" } : null;
   }
 
   const exportRows = computed(() => {
@@ -3777,6 +3794,7 @@ export function useCalcStore(opts: {
       if (supply.universal.m > 0) parts.push(`${t("calc.candy.uniAbbr")}M${supply.universal.m}`);
       if (supply.universal.s > 0) parts.push(`${t("calc.candy.uniAbbr")}S${supply.universal.s}`);
       const candySupply = parts.join(" ");
+      const landing = rowSleepLandingFor(r, p);
 
       return {
         id: r.id,
@@ -3785,9 +3803,11 @@ export function useCalcStore(opts: {
         srcLevel: r.srcLevel,
         // CSV の目標Lvは従来どおり最終目標を維持する。
         dstLevel: p.targetLevel,
-        // 画面・画像では、アメ終了地点と睡眠後の目標を分けて見せる。
+        // 画面・画像では、アメ終了地点と睡眠後の着地点を分けて見せる。
         candyReachLevel: p.reachableLine.level,
-        sleepTargetLevel: rowSleepLandingFor(r, p)?.level,
+        sleepTargetLevel: landing?.level,
+        restMinutes: landing?.minutes,
+        restOnIsland: landing?.onIsland,
         boostCandy,
         normalCandy,
         totalCandy: boostCandy + normalCandy,

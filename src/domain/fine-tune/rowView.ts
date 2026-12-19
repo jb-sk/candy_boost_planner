@@ -5,10 +5,9 @@
  */
 import type { CalcRow, EvaluatedRows, RowReachAfterRemaining } from "../../composables/useCalcStore";
 import type { ExpGainNature } from "../types";
-import type { PokemonPlanLine, PokemonPlanResult, ShortageType } from "../level-planner/types";
+import type { PokemonPlanResult, ShortageType } from "../level-planner/types";
 import { calcSleepLandingLevel } from "../level-planner/sleepReachLevel";
 import { pokemonResultsById } from "../level-planner/resultIndex";
-import { dreamShardsPerCandy, maxLevel as MAX_LEVEL } from "../pokesleep/tables";
 import { expToNextLevel } from "../individual";
 import { sleepTargetChoiceOf, sleepTargetTraits, type SleepTargetChoice } from "../sleep-target";
 import {
@@ -117,11 +116,6 @@ export interface FineTuneRowView {
   candyEdit: { value: number; base: number; min: number; max: number; changed: boolean } | null;
   shards: Change<number | null>;
   /**
-   * 到達Lvでアメ1個に要るかけら（最後に与えるアメの値段。アメブで与えると倍率がかかる）。
-   * 高いLvほど多いので、アメブ・アメを減らすかの目安になる。結果が無いときは null
-   */
-  shardsPerCandy: Change<number | null>;
-  /**
    * 行の詳細で動かす個体。srcLevel は 1〜目標Lv、expRemaining は次Lvまでの残り（未設定は次Lvまで全部 = expMax）。
    * リンク切れの行は editable: false（計算機でも欄を無効にしている）
    */
@@ -194,18 +188,6 @@ function sleepReachOf(
   });
   if (!landing.shown) return null;
   return { kind: after.kind, level: landing.level, tenths: landing.tenths };
-}
-
-/**
- * 到達Lvでアメ1個に要るかけら（ゲームの表と同じ値段。アメが止まった点で与えるアメの値段）。
- * Lv ちょうどで止まったときはそのLvへ上がるアメ（表の [level]）、Lv の途中で止まったときは次のLvへ向かうアメ（[level + 1]）。
- * アメを1個も使わない行は、次に与えるアメの値段。結果が無いときは null。
- */
-export function shardsPerCandyAtReach(line: PokemonPlanLine | undefined): number | null {
-  if (line === undefined) return null;
-  const atLevelEdge = line.expInLevel === 0 && line.totalCandyUnitsUsed > 0;
-  const index = atLevelEdge || line.level >= MAX_LEVEL ? line.level : line.level + 1;
-  return dreamShardsPerCandy[Math.min(index, MAX_LEVEL)] ?? null;
 }
 
 export function buildRowViews(input: RowViewInput): FineTuneRowView[] {
@@ -316,10 +298,6 @@ export function buildRowViews(input: RowViewInput): FineTuneRowView[] {
           changed: state.candyRecords[id] !== undefined || row.candyTarget !== baseRow.candyTarget,
         }
         : null,
-      shardsPerCandy: {
-        base: shardsPerCandyAtReach(baseRes?.reachableLine),
-        value: shardsPerCandyAtReach(res?.reachableLine),
-      },
       individual: {
         srcLevel: { base: baseRow.srcLevel, value: row.srcLevel, min: 1, max: row.dstLevel },
         expRemaining: {

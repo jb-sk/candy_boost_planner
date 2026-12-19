@@ -53,6 +53,8 @@ export interface UseFineTuneOptions {
   createRunner?: () => PlannerRunner;
   now?: () => number;
   previewDelayMs?: number;
+  /** アメ合計の操作パネルを開いている行だけ、−1 の結果を先読みする。 */
+  candyRowId?: () => string | null;
   /** 「最適化」で配り方を確かめるために解く。テストで差し替える。既定は専用の実行役（ワーカー） */
   solvePlan?: SolvePlan;
 }
@@ -240,6 +242,37 @@ export function useFineTune(calc: CalcStore, options: UseFineTuneOptions) {
   ));
   /** 今の版を計算中。失敗したら止める（失敗の案内を出し、「計算中」は出さない）。 */
   const previewing = computed(() => stale.value && !previewFailed.value);
+
+  // アメブの倍率・在庫不足・個数指定の解除も、実際の「−1」と同じ経路で扱う。
+  // 通常プレビューの確定後だけ実行役を使う。次の編集では schedulePreview が先読みを中止する。
+  const candyShardDelta = ref<number | null>(null);
+  watch([() => options.candyRowId?.(), state, latest, raising], ([rowId, s, l, busy], _, onCleanup) => {
+    candyShardDelta.value = null;
+    const b = base.value;
+    if (!rowId || !b || !s || !l || busy || l.version !== s.version) return;
+    const ev = evaluated.value;
+    const before = l.result.pokemonResults.find(p => p.pokemonId === rowId)?.reachableLine.dreamShardsUsed;
+    if (!ev || before === undefined) return;
+    const next = reduceFineTune(b, s, { kind: "candyStep", rowId, by: -1 }, deps, ev, l);
+    if ("rejected" in next || next.state === s || isSameDraftContent(s, next.state)) return;
+
+    // 他の行へ回るかけらは含めず、選択したポケモンの消費量だけを比較する。
+    const showDelta = (result: FineTuneLatest["result"]) => {
+      const after = result.pokemonResults.find(p => p.pokemonId === rowId)?.reachableLine.dreamShardsUsed;
+      if (after !== undefined) candyShardDelta.value = after - before;
+    };
+    if (isDraftEmpty(b, next.state)) {
+      showDelta(b.result);
+      return;
+    }
+    const input = deps.evaluateRows(next.state.rows, next.state.speciesCandy).plannerInput;
+    if (!input) return;
+    let active = true;
+    onCleanup(() => { active = false; });
+    runner.run(input, ({ result }) => {
+      if (active) showDelta(result);
+    }, error => console.error("[fine-tune] candy preview failed:", error));
+  }, { immediate: true });
 
   // ===== op =====
   /**
@@ -582,6 +615,7 @@ export function useFineTune(calc: CalcStore, options: UseFineTuneOptions) {
     hasBoost,
     history: historyControls,
     rowViews,
+    candyShardDelta,
     summary,
     raising,
     raiseCheck,

@@ -210,11 +210,12 @@ test.describe('生成物スタブ済み 睡眠EXP仮イベント配線', () => {
     }
 
     /** 判定は次のフレームまで遅れる。不変条件が満たされるまで待つ。 */
-    async function waitSettled(page: Page, width: number): Promise<void> {
+    async function waitSettled(page: Page, width: number, expected?: 'right' | 'below'): Promise<void> {
       await expect
         .poll(async () => {
           const p = await readPlacement(page);
           return p !== null
+            && (!expected || p[expected])
             && p.right !== p.below
             && p.deadSpace <= 16
             && (!p.right || p.scrollOverflow === 0);
@@ -250,7 +251,8 @@ test.describe('生成物スタブ済み 睡眠EXP仮イベント配線', () => {
 
         for (const width of [320, 360, 420, 480, 520, 560, 600, 640, 679, 680, 760, 900, 1200]) {
           await page.setViewportSize({ width, height: 900 });
-          await waitSettled(page, width);
+          // 幅変更前の並びも不変条件を満たすため、狭幅・広幅では切り替えまで待つ。
+          await waitSettled(page, width, width <= 360 ? 'below' : width >= 900 ? 'right' : undefined);
           const placement = await readPlacement(page);
           expectSettled(placement, width);
           if (width <= 360) expect(placement.below, `幅 ${width}px は縦積みのはず`).toBe(true);
