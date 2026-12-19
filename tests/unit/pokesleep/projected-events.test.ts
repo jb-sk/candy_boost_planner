@@ -435,4 +435,82 @@ describe("projectPastYearEvents", () => {
     });
     expect(announced).toEqual([expect.objectContaining({ from: "2026-12-30", to: "2027-01-05" })]);
   });
+
+  describe("1開催回に複数の睡眠EXP区間がある回（ニューイヤー2027）", () => {
+    const newYearSegments = [
+      { name: "ニューイヤー2027", from: "2027-01-01", to: "2027-01-01", multiplier: 2, occurrenceFrom: "2026-12-28" },
+      { name: "ニューイヤー2027", from: "2027-01-02", to: "2027-01-03", multiplier: 1.5, occurrenceFrom: "2026-12-28" },
+    ];
+    const base = {
+      currentGameDate: "2026-12-18",
+      knownThrough: "2027-01-10",
+      until: "2028-06-30",
+      segments: newYearSegments,
+      realEvents: newYearSegments,
+      realSleepExpSegments: newYearSegments,
+    } as const satisfies ProjectParams;
+
+    it("開催回の開始日（12/28 = 12月第4月曜）で週を数え、区間は開始日からの日数を保ってまとめて写す", () => {
+      expect(project(base)).toEqual([
+        { name: "ニューイヤー2027", sourceFrom: "2027-01-01", occurrenceFrom: "2027-12-27", from: "2027-12-31", to: "2027-12-31", multiplier: 2, month: 12, weekOfMonth: 5 },
+        { name: "ニューイヤー2027", sourceFrom: "2027-01-02", occurrenceFrom: "2027-12-27", from: "2028-01-01", to: "2028-01-02", multiplier: 1.5, month: 1, weekOfMonth: 1 },
+      ]);
+    });
+
+    it("1区間でも実の睡眠EXP区間と重なれば、その開催回の区間をまとめて捨てる", () => {
+      const projected = project({
+        ...base,
+        realSleepExpSegments: [...newYearSegments, { from: "2028-01-02", to: "2028-01-02" }],
+      });
+      expect(projected).toEqual([]);
+    });
+
+    it("365日境界で先頭区間が窓外に落ちたら、同じ開催回の後半区間だけを残さない", () => {
+      const projected = project({
+        ...base,
+        currentGameDate: "2028-01-02",
+        knownThrough: "2028-01-02",
+        until: "2029-06-30",
+      });
+      expect(projected).toEqual([]);
+    });
+
+    it("計画末日の外にある区間が実区間と重なっていても、開催回ごと捨てる", () => {
+      const projected = project({
+        ...base,
+        until: "2027-12-31",
+        realSleepExpSegments: [...newYearSegments, { from: "2028-01-02", to: "2028-01-02" }],
+      });
+      expect(projected).toEqual([]);
+    });
+
+    it("複数区間に分かれた周年イベントでも、実・仮ともに最終区間から一度だけおいわいフラワーを生やす", () => {
+      const realSegments = [
+        { name: "4周年記念フェスティバル", from: "2027-07-12", to: "2027-07-14", multiplier: 2, occurrenceFrom: "2027-07-12" },
+        { name: "4周年記念フェスティバル", from: "2027-07-15", to: "2027-07-18", multiplier: 1.5, occurrenceFrom: "2027-07-12" },
+      ];
+      const projectedOccurrences = project({
+        currentGameDate: "2027-07-12",
+        knownThrough: "2027-07-25",
+        until: "2028-07-31",
+        anchors: [{ match: "周年記念フェスティバル", month: 7, day: 17 }],
+        segments: realSegments,
+        realEvents: realSegments,
+        realSleepExpSegments: realSegments,
+      });
+      const { segments } = resolveBlueSeedSegments({
+        realSegments,
+        projectedOccurrences,
+        flowers: [{ match: "周年記念フェスティバル", days: 7 }],
+        weekday: 1,
+        includeGSD: false,
+        dayKind: () => "normal",
+        until: "2028-07-31",
+      });
+      expect(segments).toEqual([
+        { from: "2027-07-19", to: "2027-07-25", multiplier: 3, source: "flower" },
+        { from: "2028-07-24", to: "2028-07-30", multiplier: 3, source: "projectedFlower" },
+      ]);
+    });
+  });
 });

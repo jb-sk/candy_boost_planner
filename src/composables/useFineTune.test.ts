@@ -747,7 +747,7 @@ describe("useFineTune（設計書 §10.4）", () => {
       if (pokedexId === 133) store.setRowSleepTarget(id, 2000);
       store.onRowBoostCandy(id, String(boost));
     }
-    await vi.waitFor(() => expect(store.planResult.value?.summary.dreamShardsRemaining).toBe(1_919_902));
+    await vi.waitFor(() => expect(store.planResult.value?.summary.dreamShardsRemaining).toBe(1_924_646));
     const { fineTune, solves, scope } = open(store);
     const out = await fineTune.raiseAll();
     if (out.kind !== "raised") throw new Error(out.kind);
@@ -755,8 +755,8 @@ describe("useFineTune（設計書 §10.4）", () => {
     expect(out.options[0]!.report.rows).toHaveLength(0);
     const shards = out.options[out.selected]!;
     expect(shards.savings).toEqual(["shards"]);
-    expect(shards.report.candyUsed).toEqual({ before: 10651, after: 14152 });
-    expect(shards.report.shardsRemaining.after).toBe(4_463_947);
+    expect(shards.report.candyUsed).toEqual({ before: 10643, after: 14144 });
+    expect(shards.report.shardsRemaining.after).toBe(4_468_691);
     expect(fineTune.latest.value!.result).toBe(shards.result);
     expect(solves()).toBeLessThanOrEqual(2);
     expect(fineTune.revertRaise(out.version)).toBe(true);

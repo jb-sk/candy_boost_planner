@@ -129,3 +129,207 @@
   font-size: 13px;
   color: var(--muted);
 }
+
+/* ===== 動画で見る（一覧） =====
+   色はテーマの変数だけで作り、どのテーマでも本文の見出しと同じアクセントにそろえる。 */
+.tutorialVideos {
+  margin-bottom: 28px;
+  border: 1px solid rgba(var(--accent-rgb), 0.3);
+  border-radius: var(--radius-md);
+  background: var(--paper);
+  overflow: hidden;
+}
+
+.tutorialVideos__toggle,
+.tutorialVideos__item,
+.tutorialPlayer__back {
+  -webkit-appearance: none;
+  appearance: none;
+  display: flex;
+  align-items: center;
+  width: 100%;
+  margin: 0;
+  border: none;
+  border-radius: 0;
+  box-shadow: none;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.tutorialVideos__toggle {
+  gap: 8px;
+  padding: 12px 14px;
+  background: rgba(var(--accent-rgb), 0.08);
+  line-height: 1.4;
+}
+
+.tutorialVideos__heading {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-family: var(--font-heading);
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--accent-strong);
+}
+
+.tutorialVideos__total {
+  flex-shrink: 0;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.tutorialVideos__chevron {
+  flex-shrink: 0;
+  color: var(--accent-strong);
+  transition: transform 0.15s;
+}
+
+.tutorialVideos__chevron--open {
+  transform: rotate(180deg);
+}
+
+.tutorialVideos__list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.tutorialVideos__row {
+  border-top: 1px solid rgba(var(--accent-rgb), 0.2);
+}
+
+/* 行全体を押せる。再生アイコンは目印で、押す場所は行と同じ。 */
+.tutorialVideos__item {
+  gap: 12px;
+  padding: 10px 14px;
+  line-height: 1.4;
+}
+
+@media (hover: hover) {
+  .tutorialVideos__toggle:hover,
+  .tutorialVideos__item:hover {
+    background: rgba(var(--accent-rgb), 0.12);
+  }
+}
+
+/* テーマのボタンの押し込み（blue の translate など）を打ち消す。枠いっぱいの行がずれて端が欠けるため。 */
+.tutorialVideos__toggle:active,
+.tutorialVideos__item:active,
+.tutorialPlayer__back:active {
+  transform: none;
+}
+
+.tutorialVideos__thumb {
+  flex-shrink: 0;
+  display: block;
+  width: 54px;
+  height: 96px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: rgba(var(--ink-rgb), 0.08);
+}
+
+.tutorialVideos__text {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.tutorialVideos__title {
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--ink);
+}
+
+.tutorialVideos__summary {
+  margin-top: 2px;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.tutorialVideos__duration {
+  margin-top: 6px;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.tutorialVideos__play {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  /* 暗いテーマはアクセントが明るい色なので、白ではなく地の色で抜く */
+  background: var(--accent-strong);
+  color: var(--paper);
+}
+
+/* ===== 動画で見る（再生画面） ===== */
+/* 戻るとタイトルを1行にまとめ、動画に使える高さを増やす。 */
+.tutorialPlayer__bar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 12px;
+}
+
+.tutorialPlayer__back {
+  flex-shrink: 0;
+  gap: 4px;
+  width: auto;
+  padding: 4px 0;
+  font-size: 14px;
+  white-space: nowrap;
+  color: var(--muted);
+}
+
+@media (hover: hover) {
+  .tutorialPlayer__back:hover {
+    color: var(--accent-strong);
+  }
+}
+
+.tutorialPlayer__title {
+  flex: 1 1 auto;
+  min-width: 0;
+  margin: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--font-heading);
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--accent-strong);
+}
+
+/* 縦長の動画が画面からはみ出さないよう、最大幅は TutorialVideoPlayer.vue が本文に残る高さから決める。
+   横向きのスマホなど高さが足りない画面は、小さくなりすぎないよう最小幅で止めてスクロールさせる。 */
+.tutorialPlayer__frame {
+  width: 100%;
+  min-width: 180px;
+  margin: 0 auto;
+  border-radius: var(--radius-md);
+  overflow: hidden;
+  background: #000;
+}
+
+.tutorialPlayer__ratio {
+  position: relative;
+  padding-top: 177.7778%;
+}
+
+.tutorialPlayer__video {
+  position: absolute;
+  top: 0;
+  left: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
+  background: #000;
+}

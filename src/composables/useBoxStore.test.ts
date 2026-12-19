@@ -330,6 +330,82 @@ describe("useBoxStore", () => {
     expect(store.sortedBoxEntries.value.map((entry) => entry.label)).toEqual(["両方"]);
   });
 
+  it("filters untagged entries exclusively from custom tags and combines with other filters", () => {
+    const t = ((key: string) => key) as unknown as Composer["t"];
+    const store = useBoxStore({ locale: ref("ja"), t });
+    const tagA = store.addCustomTag("アメブ")!;
+    const tagB = store.addCustomTag("育成待ち")!;
+
+    for (const [name, label, favorite, tagIds] of [
+      ["ピカチュウ", "ピカチュウA", true, [tagA]],
+      ["イーブイ", "イーブイB", false, [tagB]],
+      ["フシギダネ", "フシギダネ未付与Fav", true, []],
+      ["ゼニガメ", "ゼニガメ未付与", false, []],
+    ] as const) {
+      store.addName.value = name;
+      store.addLabel.value = label;
+      store.addFavorite.value = favorite;
+      store.onCreateManual({ mode: "toBox", tagIds });
+    }
+
+    // タグ選択中に「タグなし」を押すと、タグ選択が解除されて未付与だけ表示される
+    store.toggleCustomTagFilter(tagA);
+    expect(store.sortedBoxEntries.value.map((entry) => entry.label)).toEqual(["ピカチュウA"]);
+
+    store.toggleUntaggedFilter();
+    expect(store.untaggedOnly.value).toBe(true);
+    expect(store.selectedCustomTagIds.value).toEqual([]);
+    expect(store.sortedBoxEntries.value.map((entry) => entry.label).sort()).toEqual(["ゼニガメ未付与", "フシギダネ未付与Fav"]);
+
+    // 他のフィルター（お気に入り）と AND / OR 結合できる
+    store.favoritesOnly.value = true;
+    expect(store.filterJoinMode.value).toBe("and");
+    expect(store.sortedBoxEntries.value.map((entry) => entry.label)).toEqual(["フシギダネ未付与Fav"]);
+
+    store.filterJoinMode.value = "or";
+    expect(store.sortedBoxEntries.value.map((entry) => entry.label).sort()).toEqual([
+      "ゼニガメ未付与",
+      "ピカチュウA",
+      "フシギダネ未付与Fav",
+    ]);
+    store.favoritesOnly.value = false;
+    store.filterJoinMode.value = "and";
+
+    // 「タグなし」ON の状態で通常タグを押すと「タグなし」は解除される
+    store.toggleCustomTagFilter(tagB);
+    expect(store.untaggedOnly.value).toBe(false);
+    expect(store.selectedCustomTagIds.value).toEqual([tagB]);
+    expect(store.sortedBoxEntries.value.map((entry) => entry.label)).toEqual(["イーブイB"]);
+
+    // 「タグなし」で絞り込んで一括登録すると未付与の個体だけに付与される
+    store.toggleUntaggedFilter();
+    expect(store.assignCustomTagToFiltered(tagA)).toBe(2);
+    expect(store.sortedBoxEntries.value).toEqual([]);
+    expect(store.customTagUsageCount(tagA)).toBe(3);
+  });
+
+  it("resets untagged filter when custom tags become empty via delete or undo", () => {
+    const t = ((key: string) => key) as unknown as Composer["t"];
+    const store = useBoxStore({ locale: ref("ja"), t });
+
+    const tagId = store.addCustomTag("アメブ")!;
+    store.toggleUntaggedFilter();
+    expect(store.untaggedOnly.value).toBe(true);
+
+    // 最後のタグを削除したら「タグなし」フィルターも解除される
+    expect(store.deleteCustomTag(tagId)).toBe(true);
+    expect(store.customTags.value).toEqual([]);
+    expect(store.untaggedOnly.value).toBe(false);
+
+    // タグ作成を Undo して0個になったときも解除される
+    store.addCustomTag("育成待ち");
+    store.toggleUntaggedFilter();
+    expect(store.untaggedOnly.value).toBe(true);
+    store.onUndo();
+    expect(store.customTags.value).toEqual([]);
+    expect(store.untaggedOnly.value).toBe(false);
+  });
+
   it("closes a selected detail when filtering excludes it and does not reopen it after clearing", () => {
     const t = ((key: string) => key) as unknown as Composer["t"];
     const store = useBoxStore({ locale: ref("ja"), t });
@@ -343,6 +419,31 @@ describe("useBoxStore", () => {
     expect(store.selectedBoxId.value).toBeNull();
 
     store.boxFilter.value = "";
+    expect(store.sortedBoxEntries.value).toHaveLength(1);
+    expect(store.selectedBoxId.value).toBeNull();
+  });
+
+  it("does not restore a filtered-out selection on undo", () => {
+    const t = ((key: string) => key) as unknown as Composer["t"];
+    const store = useBoxStore({ locale: ref("ja"), t });
+    const tagId = store.addCustomTag("アメブ")!;
+
+    store.addName.value = "ピカチュウ";
+    store.addLabel.value = "タグ付きピカ";
+    store.onCreateManual({ mode: "toBox", tagIds: [tagId] });
+    const taggedId = store.boxEntries.value[0]!.id;
+    expect(store.selectedBoxId.value).toBe(taggedId);
+
+    // 詳細を開いたままタグ名を変更し、「タグなし」で詳細を閉じてから Undo する
+    expect(store.renameCustomTag(tagId, "アメブ改")).toBe(true);
+    store.toggleUntaggedFilter();
+    expect(store.selectedBoxId.value).toBeNull();
+
+    store.onUndo();
+    expect(store.selectedBoxId.value).toBeNull();
+
+    // 「タグなし」を解除しても閉じた詳細が勝手に再表示されない
+    store.toggleUntaggedFilter();
     expect(store.sortedBoxEntries.value).toHaveLength(1);
     expect(store.selectedBoxId.value).toBeNull();
   });

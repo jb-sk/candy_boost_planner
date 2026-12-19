@@ -43,7 +43,7 @@
         @click="toggleSleep('stock')"
       ><span class="fineTuneEditor__toggleIcon" aria-hidden="true">{{ SLEEP_STOCK_EMOJI }}</span>{{ t("calc.fineTune.sleepOption.stock") }}</button>
     </div>
-    <!-- 累計睡眠時間（個体。計算機の睡眠目標の「(累計 ○h)」と同じ値）。右に寄せ、チップの残りの幅に収める。
+    <!-- 累計睡眠時間（個体。計算機の睡眠目標の「(累計 ○h)」と同じ値）。680px 未満は右に寄せ、680px 以上はチップの右隣へ並べる。
          OK でボックスの個体へ書く。リンク切れの行は変えられない -->
     <label
       class="fineTuneEditor__prop fineTuneEditor__sleepHours"

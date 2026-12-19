@@ -431,6 +431,17 @@
             <span class="chipBtn__text">{{ tag.name }}</span>
           </button>
           <button
+            v-if="customTags.length"
+            class="chipBtn"
+            :class="{ 'chipBtn--on': untaggedOnly }"
+            type="button"
+            data-testid="box-filter-untagged"
+            :aria-pressed="untaggedOnly"
+            @click="box.toggleUntaggedFilter()"
+          >
+            <span class="chipBtn__text">{{ t("box.tags.untagged") }}</span>
+          </button>
+          <button
             class="chipBtn boxCustomTagFilters__manage"
             :class="{ 'boxCustomTagFilters__manage--open': bulkTagOpen }"
             type="button"
@@ -1281,6 +1292,7 @@ const boxSortDir = box.boxSortDir;
 const selectedSpecialties = box.selectedSpecialties;
 const customTags = box.customTags;
 const selectedCustomTagIds = box.selectedCustomTagIds;
+const untaggedOnly = box.untaggedOnly;
 const relinkFound = box.relinkFound;
 const relinkSuggestList = box.relinkSuggestList;
 const showRelinkSuggest = box.showRelinkSuggest;

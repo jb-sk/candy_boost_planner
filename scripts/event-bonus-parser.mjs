@@ -168,6 +168,89 @@ export function parseMultiplier(text) {
   return value;
 }
 
+const QUALIFIED_MULTIPLIER_RE = /(\d+(?:\.\d+)?)\s*倍(?:\s*[(（]([^)）]*)([)）])?)?/g;
+
+/**
+ * 「1月2日~3日」「1/2~1/3」のような日付注記を厳格に日付区間へ直す。
+ * 「1月1日以外」のように日付以外の語が混ざる注記は部分一致で受理せず null を返す。
+ */
+function parseStrictDateNote(note, period) {
+  const converted = normalizeText(note)
+    .replace(/(\d{1,2})\s*月\s*(\d{1,2})\s*日?/g, "$1/$2")
+    .replace(/~\s*(\d{1,2})\s*日/g, "~$1");
+  if (!/\d{1,2}\s*\/\s*\d{1,2}/.test(converted)) return null;
+  const remainder = converted
+    .replace(/\d{1,2}\s*\/\s*\d{1,2}\s*~\s*(?:\d{1,2}\s*\/\s*)?\d{1,2}/g, "")
+    .replace(/\d{1,2}\s*\/\s*\d{1,2}/g, "")
+    .replace(/[\s、,・/]+/g, "");
+  if (remainder.length > 0) return null;
+  return parseColumnHeaderRanges(converted, period);
+}
+
+/**
+ * セル内の倍率を、日付注記ごとに分けて読む。
+ *
+ *   「1.5倍」                       -> [{ multiplier: 1.5, ranges: null }]（列全体に当てる）
+ *   「2倍(1月1日) 1.5倍(1月2日~3日)」 -> 1/1 は 2倍、1/2..1/3 は 1.5倍（ニューイヤー2027）
+ *
+ * 先頭の倍率だけを列全体に当てると、日付ごとに倍率が違うセルで誤った倍率が出る。
+ * 次の場合は推測せず error を返す:
+ *   - 倍率が複数あるのに日付注記の無いものがある（どの日の倍率か決められない）
+ *   - 注記の括弧が閉じていない、または注記全体を日付に落とせない
+ *
+ * @returns {{items: Array<{multiplier: number, ranges: Array<{from,to}>|null}>}|{error: string}|null}
+ *          倍率が無ければ null
+ */
+export function parseCellMultipliers(text, period) {
+  const normalized = normalizeText(text);
+  if (!normalized || normalized === "-" || normalized === "ー") return null;
+  const matches = [...normalized.matchAll(QUALIFIED_MULTIPLIER_RE)];
+  if (matches.length === 0) return null;
+
+  const items = [];
+  for (const m of matches) {
+    const multiplier = Number(m[1]);
+    if (!Number.isFinite(multiplier) || multiplier <= 0) return { error: `倍率を読めない: "${normalized}"` };
+    const note = m[2];
+    const closeParen = m[3];
+    if (note === undefined) {
+      items.push({ multiplier, ranges: null });
+      continue;
+    }
+    if (closeParen === undefined) {
+      return { error: `倍率の注記の括弧が閉じていない: "${normalized}"` };
+    }
+    const parsed = parseStrictDateNote(note, period);
+    if (!parsed) return { error: `倍率の注記を日付に落とせない: "${normalized}"` };
+    items.push({ multiplier, ranges: parsed.ranges });
+  }
+
+  if (items.length > 1 && items.some((item) => item.ranges === null)) {
+    return { error: `日付の注記がない倍率が複数ある: "${normalized}"` };
+  }
+  return { items };
+}
+
+/** range が allowed のどれかに収まるか */
+function isWithinRanges(range, allowed) {
+  return allowed.some((a) => compareDates(range.from, a.from) >= 0 && compareDates(range.to, a.to) <= 0);
+}
+
+/** 隣接・重複する日付区間を畳む（colspan で複数列をまたぐセルの期間判定用） */
+function mergeDateRanges(ranges) {
+  const sorted = [...ranges].sort((a, b) => compareDates(a.from, b.from) || compareDates(a.to, b.to));
+  const merged = [];
+  for (const range of sorted) {
+    const last = merged[merged.length - 1];
+    if (!last || compareDates(range.from, addDays(last.to, 1)) > 0) {
+      merged.push({ ...range });
+    } else if (compareDates(range.to, last.to) > 0) {
+      last.to = range.to;
+    }
+  }
+  return merged;
+}
+
 /** 睡眠EXPの記述か（「リサーチEXP」等は弾く） */
 export function isSleepExpLabel(text) {
   const normalized = normalizeText(text);
@@ -254,7 +337,7 @@ export function parseColumnHeaderRanges(header, period) {
     const endDay = Number(m[4]);
     const from = resolveWithinPeriod(startMonth, startDay, period);
     const to = resolveWithinPeriod(endMonth, endDay, period);
-    if (!from || !to) return null;
+    if (!from || !to || compareDates(from, to) > 0) return null;
     ranges.push({ from, to });
     consumed.push([m.index, m.index + m[0].length]);
   }
@@ -339,21 +422,49 @@ export function parseBonusTable($, tableEl, period) {
     for (let col = 1; col < headers.length; col++) {
       const cell = row[col];
       if (!cell) continue;
+      // colspan で展開された同じセルを1回でまとめて扱う（週をまたぐ日付注記を正しく判定するため）
+      if (col > 1 && row[col - 1] === cell) continue;
       const text = cellText(cell);
       // 形式Bは値セル自体に「睡眠EXP」が入る。形式Aは項目セル側。
       if (!labelIsSleepExp && !isSleepExpLabel(text)) continue;
       if (labelIsSleepExp && isSleepExpLabel(text) === false && /睡眠EXP/.test(text)) continue;
 
-      const multiplier = parseMultiplier(text);
-      if (multiplier === null) continue; // 「-」= その列にボーナスなし
-
-      const ranges = columnRanges.get(col);
-      if (!ranges) {
-        warnings.push(`睡眠EXP ${multiplier}倍 を列 "${headers[col]}" に紐づけられない`);
+      const cellParsed = parseCellMultipliers(text, period);
+      if (cellParsed === null) continue; // 「-」= その列にボーナスなし
+      if ("error" in cellParsed) {
+        warnings.push(`睡眠EXP: ${cellParsed.error}`);
         continue;
       }
-      // colspan で同じセルが複数列に展開されるので重複を許して後で畳む
-      for (const range of ranges) segments.push({ ...range, multiplier });
+
+      const spanCols = [];
+      for (let c = col; c < headers.length && row[c] === cell; c++) spanCols.push(c);
+      const spannedRaw = [];
+      for (const c of spanCols) {
+        const colRange = columnRanges.get(c);
+        if (!colRange) {
+          const values = cellParsed.items.map((item) => `${item.multiplier}倍`).join(" / ");
+          warnings.push(`睡眠EXP ${values} を列 "${headers[c]}" に紐づけられない`);
+          continue;
+        }
+        spannedRaw.push(...colRange);
+      }
+      if (spannedRaw.length === 0) continue;
+      const ranges = mergeDateRanges(spannedRaw);
+      const headerLabel = spanCols.map((c) => headers[c]).join(" / ");
+
+      for (const item of cellParsed.items) {
+        if (item.ranges === null) {
+          for (const range of ranges) segments.push({ ...range, multiplier: item.multiplier });
+          continue;
+        }
+        for (const range of item.ranges) {
+          if (!isWithinRanges(range, ranges)) {
+            warnings.push(`睡眠EXP ${item.multiplier}倍 の日付 ${range.from}..${range.to} が列 "${headerLabel}" の期間外`);
+            continue;
+          }
+          segments.push({ ...range, multiplier: item.multiplier });
+        }
+      }
     }
   }
 
@@ -363,10 +474,11 @@ export function parseBonusTable($, tableEl, period) {
 
 /**
  * 箇条書き（「おてつだいポケモンの睡眠EXP1.5倍」）から倍率を取る。
- * 期間の内訳は書かれないので、イベント全体期間に一律で当てる。
+ * 日付注記（「2倍(1/1)」）があればその日に、無ければイベント全体期間に当てる。
  */
 export function parseBonusList($, scopeEl, period) {
   const found = [];
+  const warnings = [];
   $(scopeEl)
     .find("li")
     .each((i, el) => {
@@ -374,16 +486,33 @@ export function parseBonusList($, scopeEl, period) {
       const text = normalizeText($(el).text());
       if (!isSleepExpLabel(text)) return;
       if (text.length > 120) return; // 説明文の中の言及は拾わない
-      const multiplier = parseMultiplier(text);
-      if (multiplier === null) return;
-      found.push({ text, multiplier });
+      const parsed = parseCellMultipliers(text, period);
+      if (parsed === null) return;
+      if ("error" in parsed) {
+        warnings.push(`箇条書きの睡眠EXP: ${parsed.error}`);
+        return;
+      }
+      found.push({ text, items: parsed.items });
     });
-  if (found.length === 0) return null;
+  if (found.length === 0) return warnings.length > 0 ? { segments: [], warnings } : null;
 
-  const multipliers = [...new Set(found.map((f) => f.multiplier))];
-  const warnings = multipliers.length > 1
-    ? [`箇条書きに複数の睡眠EXP倍率がある: ${found.map((f) => f.text).join(" / ")}`]
-    : [];
+  const dated = found.flatMap((f) => f.items.filter((item) => item.ranges !== null));
+  const undated = found.flatMap((f) => f.items.filter((item) => item.ranges === null));
+  if (dated.length > 0 && undated.length === 0) {
+    return {
+      segments: mergeSegments(dated.flatMap((item) => item.ranges.map((range) => ({ ...range, multiplier: item.multiplier })))),
+      warnings,
+    };
+  }
+  if (dated.length > 0) {
+    warnings.push(`箇条書きに日付つきと日付なしの睡眠EXP倍率が混在: ${found.map((f) => f.text).join(" / ")}`);
+    return { segments: [], warnings };
+  }
+
+  const multipliers = [...new Set(undated.map((item) => item.multiplier))];
+  if (multipliers.length > 1) {
+    warnings.push(`箇条書きに複数の睡眠EXP倍率がある: ${found.map((f) => f.text).join(" / ")}`);
+  }
   return {
     segments: [{ from: period.from, to: period.to, multiplier: multipliers[0] }],
     warnings,
@@ -405,12 +534,18 @@ export function mergeSegments(segments) {
       merged.push({ ...segment });
       continue;
     }
-    const overlaps = compareDates(segment.from, addDays(last.to, 1)) <= 0;
-    if (!overlaps) {
+    const touches = compareDates(segment.from, addDays(last.to, 1)) <= 0;
+    if (!touches) {
       merged.push({ ...segment });
       continue;
     }
     if (last.multiplier !== segment.multiplier) {
+      // 隣接（1/1 x2 → 1/2 x1.5）は別区間として並べる。同じ日に重なるときだけ壊れている
+      const overlaps = compareDates(segment.from, last.to) <= 0;
+      if (!overlaps) {
+        merged.push({ ...segment });
+        continue;
+      }
       throw new Error(
         `同じ日に異なる睡眠EXP倍率がある: ${last.from}..${last.to} x${last.multiplier} と ${segment.from}..${segment.to} x${segment.multiplier}`,
       );

@@ -1,3 +1,4 @@
+import { flatMapOf } from "../../utils/flatMapOf";
 import {
   addGameDays,
   compareGameDates,
@@ -24,6 +25,8 @@ export type EventOccurrence = {
 export type ProjectedEventOccurrence = EventOccurrence & {
   /** 写し元イベントの開始ゲーム日。英語名を開催回ごとに引くために持つ。 */
   readonly sourceFrom: GameDate;
+  /** この区間が属する仮開催回の開始ゲーム日。区間の `from` と同じときは省く。 */
+  readonly occurrenceFrom?: GameDate;
 };
 
 export type EventAnchor = {
@@ -37,6 +40,8 @@ type EventSegmentInput = {
   readonly from: string;
   readonly to: string;
   readonly multiplier: number;
+  /** 区間が属する開催回の開始日。省略時は `from`（開催回の開始日と区間の開始日が同じ） */
+  readonly occurrenceFrom?: string;
 };
 
 type NamedEventInput = {
@@ -50,8 +55,16 @@ type DateIntervalInput = {
   readonly to: string;
 };
 
+type NormalizedSegment = EventSegmentInput & { from: GameDate; to: GameDate; occurrenceFrom: GameDate };
+
+/**
+ * 写し元の開催回1つ。週の数え方とアンカーは開催回の開始日（`start`）で決め、
+ * 睡眠EXP区間（`parts`）は開始日からの日数を保ってまとめて写す。
+ */
 type SourceOccurrence = {
-  readonly segment: EventSegmentInput & { from: GameDate; to: GameDate };
+  readonly name: string;
+  readonly start: GameDate;
+  readonly parts: readonly NormalizedSegment[];
   readonly anchor?: EventAnchor;
   readonly sourceYear: number;
   readonly offsetWeeks?: number;
@@ -113,23 +126,26 @@ function projectedStart(source: SourceOccurrence, year: number): GameDate | null
     return addGameDays(mondayContaining(date), source.offsetWeeks * 7);
   }
   if (source.weekOfMonth === undefined) return null;
-  const fromParts = parseGameDate(source.segment.from)!;
-  return nthWeekdayOfMonth(year, fromParts.month, gameDateDayOfWeek(source.segment.from), source.weekOfMonth);
+  const fromParts = parseGameDate(source.start)!;
+  return nthWeekdayOfMonth(year, fromParts.month, gameDateDayOfWeek(source.start), source.weekOfMonth);
 }
 
-function occurrenceFrom(source: SourceOccurrence, from: GameDate): ProjectedEventOccurrence {
-  const sourceDays = dayDifference(source.segment.from, source.segment.to);
-  const to = addGameDays(from, sourceDays);
-  const parts = parseGameDate(from)!;
-  return {
-    name: source.segment.name,
-    sourceFrom: source.segment.from,
-    from,
-    to,
-    multiplier: source.segment.multiplier,
-    month: parts.month,
-    weekOfMonth: Math.floor((parts.day - 1) / 7) + 1,
-  };
+function occurrencesFrom(source: SourceOccurrence, start: GameDate): ProjectedEventOccurrence[] {
+  return source.parts.map(part => {
+    const from = addGameDays(start, dayDifference(source.start, part.from));
+    const to = addGameDays(from, dayDifference(part.from, part.to));
+    const parts = parseGameDate(from)!;
+    return {
+      name: part.name,
+      sourceFrom: part.from,
+      ...(from !== start ? { occurrenceFrom: start } : {}),
+      from,
+      to,
+      multiplier: part.multiplier,
+      month: parts.month,
+      weekOfMonth: Math.floor((parts.day - 1) / 7) + 1,
+    };
+  });
 }
 
 function overlaps(
@@ -186,6 +202,7 @@ export function toEventOccurrence(segment: {
  * 現在ゲーム日から過去365日間の睡眠EXPイベントを、曜日を保つ形で計画期間へ写す。
  * 告知済み未開催の回も写し元にするため、抽出窓の右端だけは Wiki の既知末尾まで伸ばす。
  * 今週以前、実イベントと同じ開催回、または同系統・同じ年つき月に当たる仮イベントは区間ごと返さない。
+ * 1開催回に複数の区間がある回（`occurrenceFrom` が同じ区間）は、開催回ごとまとめて写し、まとめて捨てる。
  */
 export function projectPastYearEvents(params: {
   segments: readonly EventSegmentInput[];
@@ -202,59 +219,78 @@ export function projectPastYearEvents(params: {
   const windowFrom = addGameDays(params.currentGameDate, -365);
   const projectedAfter = mondayContaining(params.currentGameDate);
   const anchors = params.anchors ?? [];
-  const inWindow = params.segments
+  const normalized = params.segments
     .map(segment => {
       const from = normalizeGameDate(segment.from);
       const to = normalizeGameDate(segment.to);
-      return from && to && compareGameDates(from, to) <= 0
-        ? { ...segment, from, to }
+      const occurrenceFrom = segment.occurrenceFrom === undefined ? from : normalizeGameDate(segment.occurrenceFrom);
+      return from && to && occurrenceFrom && compareGameDates(from, to) <= 0 && compareGameDates(occurrenceFrom, from) <= 0
+        ? { ...segment, from, to, occurrenceFrom }
         : null;
     })
-    .filter((segment): segment is EventSegmentInput & { from: GameDate; to: GameDate } => (
-      segment !== null
-      && compareGameDates(segment.from, windowFrom) >= 0
-      && compareGameDates(segment.from, params.knownThrough) <= 0
-    ));
+    .filter((segment): segment is NormalizedSegment => segment !== null);
+
+  // 先に同じ名前・同じ開催回の区間をまとめてから、開催回単位で抽出窓の採否を決める。
+  // 区間ごとに絞ると、365日境界を跨ぐ複数区間イベントの後半だけが予測に残ってしまう。
+  const occurrenceGroups = new Map<string, NormalizedSegment[]>();
+  for (const segment of normalized) {
+    const key = `${segment.name}@${segment.occurrenceFrom}`;
+    const list = occurrenceGroups.get(key) ?? [];
+    list.push(segment);
+    occurrenceGroups.set(key, list);
+  }
+  const groups = [...occurrenceGroups.values()]
+    .map(parts => {
+      const sorted = [...parts].sort((a, b) => compareGameDates(a.from, b.from));
+      return { name: sorted[0]!.name, start: sorted[0]!.occurrenceFrom, parts: sorted };
+    })
+    .filter(group => {
+      const firstFrom = group.parts[0]!.from;
+      return compareGameDates(firstFrom, windowFrom) >= 0
+        && compareGameDates(firstFrom, params.knownThrough) <= 0;
+    });
 
   const sources: SourceOccurrence[] = [];
-  const latestByAnchor = new Map<string, EventSegmentInput & { from: GameDate; to: GameDate }>();
-  const latestByName = new Map<string, EventSegmentInput & { from: GameDate; to: GameDate }>();
-  for (const segment of inWindow) {
-    const anchor = anchors.find(candidate => segment.name.includes(candidate.match));
+  type Group = (typeof groups)[number];
+  const latestByAnchor = new Map<string, Group>();
+  const latestByName = new Map<string, Group>();
+  for (const group of groups) {
+    const anchor = anchors.find(candidate => group.name.includes(candidate.match));
     if (anchor) {
       const previous = latestByAnchor.get(anchor.match);
-      if (!previous || compareGameDates(segment.from, previous.from) > 0) latestByAnchor.set(anchor.match, segment);
+      if (!previous || compareGameDates(group.start, previous.start) > 0) latestByAnchor.set(anchor.match, group);
       continue;
     }
-    const normalizedName = normalizeSeriesName(segment.name);
+    const normalizedName = normalizeSeriesName(group.name);
     const previous = latestByName.get(normalizedName);
-    if (!previous || compareGameDates(segment.from, previous.from) > 0) latestByName.set(normalizedName, segment);
+    if (!previous || compareGameDates(group.start, previous.start) > 0) latestByName.set(normalizedName, group);
   }
 
   // 窓の右端だけが未来へ伸びるため、アンカーの無い同系統も vol.N を除いた名前ごとに最新の開催回1本へ畳む。
-  for (const segment of latestByName.values()) {
-    const fromParts = parseGameDate(segment.from)!;
+  for (const group of latestByName.values()) {
+    const fromParts = parseGameDate(group.start)!;
     sources.push({
-      segment,
+      ...group,
       sourceYear: fromParts.year,
       weekOfMonth: Math.floor((fromParts.day - 1) / 7) + 1,
     });
   }
 
-  for (const [match, segment] of latestByAnchor) {
+  for (const [match, group] of latestByAnchor) {
     const anchor = anchors.find(candidate => candidate.match === match)!;
-    const sourceYear = sourceAnchorYear(segment, anchor);
+    const startInterval = { from: group.start, to: group.parts[group.parts.length - 1]!.to };
+    const sourceYear = sourceAnchorYear(startInterval, anchor);
     const anchorInSourceYear = sourceYear === null ? null : anchorDate(anchor, sourceYear);
     const offsetWeeks = anchorInSourceYear === null
       ? undefined
-      : dayDifference(mondayContaining(anchorInSourceYear), segment.from) / 7;
+      : dayDifference(mondayContaining(anchorInSourceYear), group.start) / 7;
     sources.push({
-      segment,
+      ...group,
       anchor: offsetWeeks === undefined ? undefined : anchor,
-      sourceYear: sourceYear ?? parseGameDate(segment.from)!.year,
+      sourceYear: sourceYear ?? parseGameDate(group.start)!.year,
       offsetWeeks,
       weekOfMonth: offsetWeeks === undefined
-        ? Math.floor((parseGameDate(segment.from)!.day - 1) / 7) + 1
+        ? Math.floor((parseGameDate(group.start)!.day - 1) / 7) + 1
         : undefined,
     });
   }
@@ -290,32 +326,35 @@ export function projectPastYearEvents(params: {
     })
     .filter((segment): segment is { from: GameDate; to: GameDate } => segment !== null);
 
-  const projected = new Map<string, ProjectedEventOccurrence>();
+  const projected = new Map<string, ProjectedEventOccurrence[]>();
   const untilYear = parseGameDate(params.until)!.year;
   for (const source of sources) {
-    const sourceAnchorMatch = anchors.find(anchor => source.segment.name.includes(anchor.match))?.match;
-    const normalizedName = normalizeSeriesName(source.segment.name);
+    const sourceAnchorMatch = anchors.find(anchor => source.name.includes(anchor.match))?.match;
+    const normalizedName = normalizeSeriesName(source.name);
     for (let year = source.sourceYear; year <= untilYear + 1; year++) {
-      const from = projectedStart(source, year);
+      const start = projectedStart(source, year);
       // 非月曜開始の写しもあるため、開始日そのものではなく開始日が属する週で今週以前を落とす。
-      if (!from || compareGameDates(mondayContaining(from), projectedAfter) <= 0 || compareGameDates(from, params.until) > 0) continue;
-      const occurrence = occurrenceFrom(source, from);
+      if (!start || compareGameDates(mondayContaining(start), projectedAfter) <= 0) continue;
+      const allOccurrences = occurrencesFrom(source, start);
       // 近い週かどうかでは同一性を決めない。実開催が±2週ずれてもアンカー年で同じ回と判定する。
       if (source.anchor && realAnchorYears.get(source.anchor.match)?.has(year)) continue;
       // 手入力を含む実睡眠EXP区間との重なりも、花を生やす前の仮イベント段階で除く。
-      if (realSleepExpSegments.some(real => overlaps(occurrence, real))) continue;
-      const occurrenceYearMonths = intervalYearMonths(occurrence);
+      // 計画末日の外にある区間も含めて開催回全体で判定し、1区間でも重なれば開催回ごと捨てる。
+      if (allOccurrences.some(occurrence => realSleepExpSegments.some(real => overlaps(occurrence, real)))) continue;
+      const occurrenceYearMonths = new Set(flatMapOf(allOccurrences, occurrence => [...intervalYearMonths(occurrence)]));
       // 同系統は同じ年つき月に2回開催しない。開始月だけで比べると月跨ぎの回を取りこぼす。
       if (realSeriesOccurrences.some(real => (
         (sourceAnchorMatch !== undefined && sourceAnchorMatch === real.anchorMatch)
         || normalizedName === real.normalizedName
       ) && intersects(occurrenceYearMonths, real.yearMonths))) continue;
+      const occurrences = allOccurrences.filter(occurrence => compareGameDates(occurrence.from, params.until) <= 0);
+      if (occurrences.length === 0) continue;
       const key = source.anchor
         ? `${source.anchor.match}|${year}`
         : `${normalizedName}|${year}`;
-      if (!projected.has(key)) projected.set(key, occurrence);
+      if (!projected.has(key)) projected.set(key, occurrences);
     }
   }
 
-  return [...projected.values()].sort((a, b) => compareGameDates(a.from, b.from));
+  return flatMapOf([...projected.values()], group => group).sort((a, b) => compareGameDates(a.from, b.from));
 }

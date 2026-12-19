@@ -228,7 +228,7 @@ describe("generated file round trip", () => {
     export const sleepExpEventSegments = [
       { name: "区間名", from: "2026-01-01", to: "2026-01-07", multiplier: 1.5, source: "wiki" },
     ] as const;
-    export const eventHistory = [{"name":"履歴名","from":"2026-01-01","to":"2026-01-07","sleepExp":{"multiplier":1.5,"from":"2026-01-01","to":"2026-01-07"}}] as const;
+    export const eventHistory = [{"name":"履歴名","from":"2026-01-01","to":"2026-01-07","sleepExp":[{"multiplier":1.5,"from":"2026-01-01","to":"2026-01-07"}]}] as const;
   `;
 
   it("reads back every key it wrote", () => {
@@ -269,7 +269,7 @@ describe("pending English event-name check", () => {
     export const sleepExpEventSegments = [
       { name: "区間名", from: "2026-01-01", to: "2026-01-07", multiplier: 1.5, source: "wiki" },
     ] as const;
-    export const eventHistory = [{"name":"履歴名","from":"2026-01-01","to":"2026-01-07","sleepExp":{"multiplier":1.5,"from":"2026-01-01","to":"2026-01-07"}}] as const;
+    export const eventHistory = [{"name":"履歴名","from":"2026-01-01","to":"2026-01-07","sleepExp":[{"multiplier":1.5,"from":"2026-01-01","to":"2026-01-07"}]}] as const;
   `;
 
   it("returns no pending keys when both generated names are resolved", () => {

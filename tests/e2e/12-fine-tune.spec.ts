@@ -451,9 +451,19 @@ test.describe('12-fine-tune（PC）', () => {
     await expect(universal.locator('.fineTuneReport__remK')).toHaveText('万能アメ残り');
     await expect(universal.locator('.fineTuneReport__remB')).toHaveText(/^S0 M0 L\d+$/);
     await expect(universal.locator('.fineTuneReport__remAfter')).toHaveText(/^S0 M0 L\d+$/);
-    expect(await universal.locator('.fineTuneReport__remB').innerText()).not.toBe(await universal.locator('.fineTuneReport__remAfter').innerText());
-    // S・M・L を1つの増減にできないので、増減の札は空
-    await expect(universal.locator('.fineTuneReport__remD')).toHaveText('');
+    const parseUniversalCandy = (text: string) => {
+      const m = text.match(/^S([\d,]+) M([\d,]+) L([\d,]+)$/)!;
+      return Number(m[1]!.replace(/,/g, '')) * 3 + Number(m[2]!.replace(/,/g, '')) * 20 + Number(m[3]!.replace(/,/g, '')) * 100;
+    };
+    const universalBefore = await universal.locator('.fineTuneReport__remB').innerText();
+    const universalAfter = await universal.locator('.fineTuneReport__remAfter').innerText();
+    expect(universalBefore).not.toBe(universalAfter);
+    const universalDiff = parseUniversalCandy(universalAfter) - parseUniversalCandy(universalBefore);
+    const expectedUniversalDelta = `${universalDiff > 0 ? '+' : '-'}${Math.abs(universalDiff).toLocaleString('en-US')}`;
+    const universalDelta = universal.locator('.fineTuneReport__remD');
+    await expect(universalDelta).toHaveText(expectedUniversalDelta);
+    await expect(universalDelta).toHaveAttribute('title', `万能アメ残り（アメ換算） ${expectedUniversalDelta}個分`);
+    expect(await universalDelta.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
     // 表に万能アメの列は無い
     await expect(fineTune.raiseReport.getByRole('columnheader')).toHaveText(['ポケモン', '到達Lv', 'あとEXP', 'アメブ', 'アメ合計', 'かけら']);
   });
@@ -802,19 +812,27 @@ test.describe('12-fine-tune（PC）', () => {
     await fineTune.raise();
     await expect(slider).toHaveAttribute('aria-valuetext', selected!);
 
-    // 保存した配分では全員が変更なし。別の配分と行の位置・小窓の高さをそろえる。
+    // 保存した配分では全員が変更なし。別の配分と行の位置・小窓の高さ・増減欄の幅をそろえる。
     const layout = () => fineTune.raiseReport.evaluate(card => ({
       height: card.getBoundingClientRect().height,
       sliderY: card.querySelector('input[type=range]')!.getBoundingClientRect().top,
       rows: Array.from(card.querySelectorAll('[data-row-id]'), row => [row.getAttribute('data-row-id'), row.getBoundingClientRect().top]),
+      remainingDeltas: Array.from(card.querySelectorAll('.fineTuneReport__remD'), el => {
+        const rect = el.getBoundingClientRect();
+        return [Math.round(rect.left), Math.round(rect.right)];
+      }),
     }));
+    const universalDelta = fineTune.raiseReportRemaining('universalRemaining').locator('.fineTuneReport__remD');
     await expect(fineTune.raiseReportRows).toHaveCount(2);
     await expect(fineTune.raiseReportRows.locator('[data-changed="true"]')).toHaveCount(0);
+    await expect(universalDelta).toBeHidden();
     const savedLayout = await layout();
     await slider.press('Home');
     await expect(slider).toHaveValue('0');
+    await expect(universalDelta).toHaveText(/^\+[\d,]+$/);
     expect(await layout()).toEqual(savedLayout);
     await slider.press('End');
+    await expect(universalDelta).toHaveText(/^-[\d,]+$/);
     expect(await layout()).toEqual(savedLayout);
   });
 
@@ -964,6 +982,44 @@ test.describe('12-fine-tune（PC）', () => {
             && field.getBoundingClientRect().right <= window.innerWidth;
         });
         expect(fits, String(width)).toBe(true);
+      }
+    });
+  }
+
+  for (const locale of ['ja', 'en']) {
+    test(`タブレット・PC幅で累計睡眠時間がチップのすぐ右隣に左寄せで並ぶ（${locale}）`, async ({ page }) => {
+      const { fineTune } = await setupScenario(page, ALL_REACHED);
+      if (locale === 'en') {
+        await page.evaluate(() => localStorage.setItem('candy-boost-planner:lang', 'en'));
+        await page.reload();
+      }
+      await fineTune.open();
+      await fineTune.select(fineTune.rows.first(), 'sleep');
+      const hours = page.getByTestId('fine-tune-editor-sleep-hours');
+      const options = page.getByTestId('fine-tune-editor-sleep');
+      for (const width of [680, 768, 1280]) {
+        await page.setViewportSize({ width, height: 800 });
+        const [metrics, optionsBox] = await Promise.all([
+          hours.evaluate(input => {
+            const field = input.parentElement!;
+            const label = field.querySelector('span')!;
+            const checks = field.previousElementSibling!;
+            const checksRect = checks.getBoundingClientRect();
+            const fieldRect = field.getBoundingClientRect();
+            return {
+              gap: fieldRect.left - checksRect.right,
+              fieldRight: fieldRect.right,
+              labelFits: label.scrollWidth <= label.clientWidth,
+              inputWidth: input.clientWidth,
+            };
+          }),
+          options.boundingBox(),
+        ]);
+        expect(metrics.labelFits, `${locale}:${width}`).toBe(true);
+        expect(metrics.inputWidth, `${locale}:${width}`).toBeGreaterThanOrEqual(52);
+        expect(metrics.gap, `${locale}:${width}`).toBeGreaterThanOrEqual(12);
+        expect(metrics.gap, `${locale}:${width}`).toBeLessThanOrEqual(24);
+        expect(metrics.fieldRight, `${locale}:${width}`).toBeLessThanOrEqual(optionsBox!.x + optionsBox!.width + 1);
       }
     });
   }

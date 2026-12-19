@@ -9,9 +9,9 @@ const BLUE_SEED_MULTIPLIER = 3;
 /** 写し元の窓と同じ 365 日（§3.1）。`today` ではなく実データ末尾から数える */
 const RECENT_WINDOW_DAYS = 365;
 
-/** 睡眠EXP列の1段。周年フェスだけ2段（1週目の倍率と、2週目のおいわいフラワー）になる。 */
+/** 睡眠EXP列の1段。周年フェスは2段（1週目の倍率と、2週目のおいわいフラワー）、日付ごとに倍率が変わる回は区間の数だけ段になる。 */
 export type EventHistoryExpLine = {
-  /** 「1週目」。開催期間ぜんぶに掛かる回は空文字。**空でも段は出す**（チップの縦ラインが揃わなくなる） */
+  /** 「1週目」や「1/2–1/3」。開催期間ぜんぶに掛かる回は空文字。**空でも段は出す**（チップの縦ラインが揃わなくなる） */
   tag: string;
   multiplier: number;
   /** おいわいフラワー（あおいタネ ×3）の段か */
@@ -96,7 +96,7 @@ export function buildEventHistoryView(params: {
           key: `${entry.name}-${entry.from}-${entry.to}`,
           period: formatPeriod(entry.from, entry.to, locale, year),
           name: localizeEventName(entry.name, locale, entry.from),
-          expLines: buildExpLines(entry, flowers, t),
+          expLines: buildExpLines(entry, flowers, t, locale),
           boost: entry.boost
             ? { kind: entry.boost, label: t(entry.boost === "mini" ? "eventHistory.boostMini" : "eventHistory.boostFull") }
             : null,
@@ -130,16 +130,39 @@ function groupByYear(history: readonly EventHistoryEntry[]): { year: string; ent
  * 花の判定は計算側（`resolveBlueSeedSegments`）と同じ根拠で行う:
  * **花の定義に名前が当たる** ＋ **睡眠EXP区間の後ろに2週目がある**。
  * `sleepExp` を持たない回（1周年）や、開催期間ぜんぶに睡眠EXPが掛かる回には出さない。
+ *
+ * 区間が1つなら「1週目」（開催期間の一部のとき）、複数なら日付を断り書きにする
+ * （ニューイヤー2027: 「1/1 ×2」「1/2–1/3 ×1.5」）。行の期間に年があるので断り書きは年を省く。
  */
-function buildExpLines(entry: EventHistoryEntry, flowers: readonly SleepExpEventFlower[], t: Translator): EventHistoryExpLine[] {
-  if (!entry.sleepExp) return [];
-  const isPartial = entry.sleepExp.from !== entry.from || entry.sleepExp.to !== entry.to;
-  const lines: EventHistoryExpLine[] = [
-    { tag: isPartial ? t("eventHistory.firstWeek") : "", multiplier: entry.sleepExp.multiplier, flower: false },
-  ];
-  const hasFlower = entry.sleepExp.to < entry.to && flowers.some(flower => entry.name.includes(flower.match));
+function buildExpLines(
+  entry: EventHistoryEntry,
+  flowers: readonly SleepExpEventFlower[],
+  t: Translator,
+  locale: AppLocale,
+): EventHistoryExpLine[] {
+  const segments = entry.sleepExp ?? [];
+  if (segments.length === 0) return [];
+  let lines: EventHistoryExpLine[];
+  if (segments.length === 1) {
+    const only = segments[0]!;
+    const isPartial = only.from !== entry.from || only.to !== entry.to;
+    lines = [{ tag: isPartial ? t("eventHistory.firstWeek") : "", multiplier: only.multiplier, flower: false }];
+  } else {
+    lines = segments.map(segment => ({
+      tag: formatShortPeriod(segment.from, segment.to, locale),
+      multiplier: segment.multiplier,
+      flower: false,
+    }));
+  }
+  const lastTo = segments[segments.length - 1]!.to;
+  const hasFlower = lastTo < entry.to && flowers.some(flower => entry.name.includes(flower.match));
   if (hasFlower) lines.push({ tag: t("eventHistory.secondWeek"), multiplier: BLUE_SEED_MULTIPLIER, flower: true });
   return lines;
+}
+
+function formatShortPeriod(from: string, to: string, locale: AppLocale): string {
+  const fromText = formatDate(from, locale, true);
+  return from === to ? fromText : `${fromText}–${formatDate(to, locale, true)}`;
 }
 
 function formatDate(date: string, locale: AppLocale, omitYear: boolean): string {

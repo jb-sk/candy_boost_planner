@@ -185,7 +185,7 @@
           <p v-for="item in remaining" :key="item.key" class="fineTuneReport__rem" data-testid="fine-tune-raise-report-remaining-item" :data-item="item.key">
             <span class="fineTuneReport__remK">{{ item.label }}</span>
             <span class="fineTuneReport__remV">
-              <span class="fineTuneReport__before fineTuneReport__remB">{{ item.before }}</span><span class="fineTuneReport__arrow"> → </span><span class="fineTuneReport__remAfter">{{ item.after }}</span><span class="fineTuneReport__remD"><template v-if="item.delta"><span class="fineTuneReport__sign">{{ item.delta[0] }}</span>{{ item.delta.slice(1) }}</template></span>
+              <span class="fineTuneReport__before fineTuneReport__remB">{{ item.before }}</span><span class="fineTuneReport__arrow"> → </span><span class="fineTuneReport__remAfter">{{ item.after }}</span><span class="fineTuneReport__remD" :title="item.deltaTitle"><template v-if="item.delta"><span class="fineTuneReport__sign">{{ item.delta[0] }}</span>{{ item.delta.slice(1) }}</template></span>
             </span>
           </p>
           <p v-if="report.carryover" class="fineTuneReport__carryoverNote">{{ t("calc.candy.carryoverNote") }}</p>
@@ -429,11 +429,20 @@ function universalText(v: UniversalCandyStock): string {
 
 /**
  * アメブ残り・かけら残り・万能アメ残り・全員のアメ合計（変わったものだけ）。上部のサマリーと同じ数字が出るよう、前 → 後も添える。
- * 万能アメは全員で分け合う在庫なので、行ごとではなく残りの合計で出す。S・M・L の3つを1つの増減にできないので、増減の札は付けない。
+ * 万能アメは全員で分け合う在庫なので、行ごとではなく残りの合計で出し、増減の札にはアメ換算の差を出す。
  * アメ合計は、アメ節約とかけら節約のタブを見比べるのに使う
  */
+type RemainingItem = {
+  key: string;
+  label: string;
+  before: string;
+  after: string;
+  delta: string;
+  deltaTitle?: string;
+};
+
 const remaining = computed(() => {
-  const items: { key: string; label: string; before: string; after: string; delta: string }[] = [];
+  const items: RemainingItem[] = [];
   const push = (key: string, label: string, value: BeforeAfter<number>) => {
     const delta = deltaText(value.before, value.after, props.fmt);
     // 配分を動かす間は集計の行数を固定する。余り最小では同値でも両タブを比較できるようにする。
@@ -445,12 +454,16 @@ const remaining = computed(() => {
   push("shardsRemaining", t("calc.fineTune.summary.shardsRemaining"), report.value.shardsRemaining);
   const universal = report.value.universalRemaining;
   if (slider.value || universal.before.s !== universal.after.s || universal.before.m !== universal.after.m || universal.before.l !== universal.after.l) {
+    const universalDelta = deltaText(universalValue(universal.before), universalValue(universal.after), props.fmt) ?? "";
     items.push({
       key: "universalRemaining",
       label: t("calc.fineTune.raiseReport.universalRemaining"),
       before: universalText(universal.before),
       after: universalText(universal.after),
-      delta: "",
+      delta: universalDelta,
+      deltaTitle: universalDelta
+        ? `${t("calc.fineTune.raiseReport.universalEquivalent")} ${t("calc.fineTune.raiseReport.candyEquivalent", { count: universalDelta })}`
+        : undefined,
     });
   }
   push("candyUsed", t("calc.fineTune.raiseReport.candyUsed"), report.value.candyUsed);
@@ -463,6 +476,7 @@ const remaining = computed(() => {
 // 候補一覧と最適化前の値は共通なので、配分を動かすたびに数え直さない。
 const balances = computed(() => slider.value?.balances);
 const shardsBefore = computed(() => report.value.shardsRemaining.before);
+const universalBefore = computed(() => universalValue(report.value.universalRemaining.before));
 const balanceWidths = computed(() => {
   let shards = 0;
   let universal = 0;
@@ -470,7 +484,11 @@ const balanceWidths = computed(() => {
   for (const balance of balances.value ?? []) {
     shards = Math.max(shards, props.fmt(balance.shards).length);
     universal = Math.max(universal, universalText(balance.universal).length);
-    delta = Math.max(delta, deltaText(shardsBefore.value, balance.shards, props.fmt)?.length ?? 0);
+    delta = Math.max(
+      delta,
+      deltaText(shardsBefore.value, balance.shards, props.fmt)?.length ?? 0,
+      deltaText(universalBefore.value, universalValue(balance.universal), props.fmt)?.length ?? 0,
+    );
   }
   return { after: Math.max(universal, shards), delta };
 });
@@ -481,7 +499,7 @@ const balanceWidths = computed(() => {
  * 中身で欄が広がると行ごとに端がずれるため
  */
 const remainingWidths = computed(() => {
-  const longest = (pick: (item: (typeof remaining.value)[number]) => string) => Math.max(0, ...remaining.value.map((item) => pick(item).length));
+  const longest = (pick: (item: RemainingItem) => string) => Math.max(0, ...remaining.value.map((item) => pick(item).length));
   return {
     "--rem-before": String(longest((item) => item.before)),
     "--rem-after": String(Math.max(balanceWidths.value.after, longest((item) => item.after))),

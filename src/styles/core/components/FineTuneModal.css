@@ -1107,7 +1107,8 @@ button.fineTuneRow__cell {
 }
 
 /*
- * 睡眠の2段目: チップ（チケット・アメ在庫）は中身の幅、累計睡眠時間の欄は右に寄せて残りの幅に収める。
+ * 睡眠の2段目: 狭い画面ではチップ（チケット・アメ在庫）は中身の幅、累計睡眠時間の欄は右に寄せて残りの幅に収める。
+ * 680px 以上は1段目の操作と同じく左に寄せ、チップのすぐ右隣に並べる。
  * 欄は行の詳細の欄と同じ形（名前を上・数字を下。PC幅は横に並べる）
  */
 .fineTuneEditor__line > .fineTuneEditor__checks {
@@ -2720,8 +2721,14 @@ button.fineTuneRow__cell {
     gap: 10px;
   }
 
+  /* 680px 以上は1段目の操作と同じく左に寄せ、チップのすぐ右隣に並べる */
+  .fineTuneEditor__line > .fineTuneEditor__checks {
+    margin-right: 16px;
+  }
+
   .fineTuneEditor__line > .fineTuneEditor__sleepHours {
     max-width: 260px;
+    margin-left: 0;
   }
 
   .fineTuneEditor__toggle {

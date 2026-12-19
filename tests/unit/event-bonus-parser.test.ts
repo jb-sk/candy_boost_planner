@@ -13,7 +13,7 @@ import {
   parseBoostKindsFromSummary,
   parseSleepExpFromSummary,
 } from '../../scripts/event-bonus-parser.mjs';
-import { canReuseGroup, deriveWikiKnownThrough, parseEventList, readExistingGenerated } from '../../scripts/generate-events.mjs';
+import { canReuseGroup, deriveWikiKnownThrough, parseEventList, readExistingGenerated, resolvePageGroupSegments, reusePastOccurrenceSegments } from '../../scripts/generate-events.mjs';
 
 /** HTML断片は実際のWikiページから採ったもの */
 function loadTable(html: string) {
@@ -200,6 +200,67 @@ describe('parseBonusTable', () => {
     expect(parseBonusTable($, table, { from: '2026-07-13', to: '2026-07-26' })).toBeNull();
   });
 
+  it('セル内で日付ごとに倍率が違えば日付ごとに分ける（ニューイヤー2027）', () => {
+    const { $, table } = loadTable(`
+      <tr><th>ボーナス項目</th><th>1週目<br>(12/28～1/3)</th><th>2週目<br>(1/4～1/10)</th></tr>
+      <tr><td rowspan="2">おてつだいポケモン</td><td>メインスキル発生確率1.25倍</td><td>-</td></tr>
+      <tr><td>睡眠EXP 2倍(1月1日) 1.5倍(1月2日~3日)</td><td>-</td></tr>
+      <tr><td>ねむけパワー</td><td>3倍(1月1日) 1.5倍(1月2日~3日)</td><td>-</td></tr>
+    `);
+    const parsed = parseBonusTable($, table, { from: '2026-12-28', to: '2027-01-10' });
+    // 先頭の2倍を1週目全体（12/28..1/3）に当ててはいけない
+    expect(parsed?.segments).toEqual([
+      { from: '2027-01-01', to: '2027-01-01', multiplier: 2 },
+      { from: '2027-01-02', to: '2027-01-03', multiplier: 1.5 },
+    ]);
+    expect(parsed?.warnings).toEqual([]);
+  });
+
+  it('日付の注記がない倍率が複数あれば推測せず警告する', () => {
+    const { $, table } = loadTable(`
+      <tr><th>ボーナス項目</th><th>全日程</th></tr>
+      <tr><td>ポケモンの睡眠EXP</td><td>2倍 1.5倍</td></tr>
+    `);
+    const parsed = parseBonusTable($, table, { from: '2026-12-28', to: '2027-01-03' });
+    expect(parsed?.segments).toEqual([]);
+    expect(parsed?.warnings).toHaveLength(1);
+  });
+
+  it('注記の日付が列の期間外なら捨てて警告する', () => {
+    const { $, table } = loadTable(`
+      <tr><th>ボーナス項目</th><th>1週目 (12/28~1/3)</th><th>2週目 (1/4~1/10)</th></tr>
+      <tr><td>ポケモンの睡眠EXP</td><td>-</td><td>2倍(1月1日)</td></tr>
+    `);
+    const parsed = parseBonusTable($, table, { from: '2026-12-28', to: '2027-01-10' });
+    expect(parsed?.segments).toEqual([]);
+    expect(parsed?.warnings).toHaveLength(1);
+  });
+
+  it('colspan で週をまたぐセル内の日付注記を結合後の期間全体に対して判定する', () => {
+    const { $, table } = loadTable(`
+      <tr><th>ボーナス項目</th><th>1週目 (12/28~1/3)</th><th>2週目 (1/4~1/10)</th></tr>
+      <tr><td>ポケモンの睡眠EXP</td><td colspan="2">2倍(1月3日~4日) 1.5倍(1月5日)</td></tr>
+    `);
+    const parsed = parseBonusTable($, table, { from: '2026-12-28', to: '2027-01-10' });
+    expect(parsed?.segments).toEqual([
+      { from: '2027-01-03', to: '2027-01-04', multiplier: 2 },
+      { from: '2027-01-05', to: '2027-01-05', multiplier: 1.5 },
+    ]);
+    expect(parsed?.warnings).toEqual([]);
+  });
+
+  it('注記に日付以外の語が混ざる・括弧が閉じない・日付が逆順なら推測せず警告する', () => {
+    for (const cell of ['2倍(1月1日以外)', '2倍(1月1日', '2倍(1月3日~2日)']) {
+      const { $, table } = loadTable(`
+        <tr><th>ボーナス項目</th><th>1週目 (12/28~1/3)</th></tr>
+        <tr><td>ポケモンの睡眠EXP</td><td>${cell}</td></tr>
+      `);
+      const parsed = parseBonusTable($, table, { from: '2026-12-28', to: '2027-01-10' });
+      expect(parsed?.segments, cell).toEqual([]);
+      expect(parsed?.warnings.length, cell).toBeGreaterThan(0);
+    }
+  });
+
   it('列ヘッダを日付に落とせなければ倍率を捨てて警告する（グッドスリープデー）', () => {
     const { $, table } = loadTable(`
       <tr><th>ボーナス項目</th><th>🌕 満月の日</th><th>🌖 それ以外の日（満月の日の前後）</th></tr>
@@ -219,6 +280,19 @@ describe('parseBonusList', () => {
     </ul></div>`);
     const parsed = parseBonusList($, $('#body').get(0), { from: '2025-05-19', to: '2025-05-25' });
     expect(parsed?.segments).toEqual([{ from: '2025-05-19', to: '2025-05-25', multiplier: 1.5 }]);
+  });
+
+  it('箇条書きの日付注記ごとに倍率を分ける', () => {
+    const $ = cheerio.load(`<div id="body"><ul>
+      <li>【1/1】おてつだいポケモンの睡眠EXP 2倍(1月1日)</li>
+      <li>【1/2 ～ 1/3】おてつだいポケモンの睡眠EXP 1.5倍(1月2日~3日)</li>
+    </ul></div>`);
+    const parsed = parseBonusList($, $('#body'), { from: '2026-12-28', to: '2027-01-10' });
+    expect(parsed?.segments).toEqual([
+      { from: '2027-01-01', to: '2027-01-01', multiplier: 2 },
+      { from: '2027-01-02', to: '2027-01-03', multiplier: 1.5 },
+    ]);
+    expect(parsed?.warnings).toEqual([]);
   });
 
   it('説明文中の言及は拾わない', () => {
@@ -247,6 +321,18 @@ describe('mergeSegments', () => {
         { from: '2024-01-05', to: '2024-01-06', multiplier: 1.5 },
       ]),
     ).toHaveLength(2);
+  });
+
+  it('隣接していても倍率が違えば別区間のまま並べる', () => {
+    expect(
+      mergeSegments([
+        { from: '2027-01-02', to: '2027-01-03', multiplier: 1.5 },
+        { from: '2027-01-01', to: '2027-01-01', multiplier: 2 },
+      ]),
+    ).toEqual([
+      { from: '2027-01-01', to: '2027-01-01', multiplier: 2 },
+      { from: '2027-01-02', to: '2027-01-03', multiplier: 1.5 },
+    ]);
   });
 
   it('同じ日に別の倍率が重なったら壊れているので落とす', () => {
@@ -350,5 +436,94 @@ describe('canReuseGroup', () => {
     expect(canReuseGroup(existing, { ...known, to: '2026-10-25' }, [known])).toBe(false);
     expect(canReuseGroup(existing, known, [{ ...known, fixed: true }])).toBe(false);
     expect(canReuseGroup(null, known, [known])).toBe(false);
+  });
+});
+
+describe('reusePastOccurrenceSegments', () => {
+  const existing = {
+    knownThrough: '2027-01-10',
+    segments: [
+      { name: 'ニューイヤー', from: '2027-01-01', to: '2027-01-01', multiplier: 2, source: 'wiki', occurrenceFrom: '2026-12-28' },
+      { name: 'ニューイヤー', from: '2027-01-02', to: '2027-01-03', multiplier: 1.5, source: 'wiki', occurrenceFrom: '2026-12-28' },
+    ],
+    history: [],
+    checked: [],
+  };
+  const past = { name: 'ニューイヤー', from: '2026-12-28', to: '2027-01-10' };
+
+  it('同一ページに新しい回が足されても、旧回の複数区間を前回の生成物から引き継ぐ', () => {
+    expect(reusePastOccurrenceSegments(existing, 'ニューイヤー', past)).toEqual(existing.segments);
+  });
+
+  it('既存なし・periodFixes適用済みの回は引き継がない', () => {
+    expect(reusePastOccurrenceSegments(null, 'ニューイヤー', past)).toEqual([]);
+    expect(reusePastOccurrenceSegments(existing, 'ニューイヤー', { ...past, fixed: true })).toEqual([]);
+  });
+});
+
+describe('resolvePageGroupSegments', () => {
+  const pastOccurrence = { name: 'ニューイヤー', from: '2026-12-28', to: '2027-01-10', bonusText: '睡眠EXP2倍' };
+  const latestOccurrence = { name: 'ニューイヤー', from: '2027-12-27', to: '2028-01-09', bonusText: '睡眠EXP1.5倍' };
+
+  it('旧回だけを手動登録しても、同じページの最新回は通常どおり取得して両方残す', async () => {
+    const manual = [
+      { from: '2027-01-01', to: '2027-01-01', multiplier: 2 },
+      { from: '2027-01-02', to: '2027-01-03', multiplier: 1.5 },
+    ];
+    const result = await resolvePageGroupSegments({
+      pageName: 'ニューイヤー',
+      group: [latestOccurrence, pastOccurrence],
+      existing: null,
+      manual,
+      fetchLatestHtml: async () => '',
+      parsePage: () => ({
+        segments: [{ from: '2028-01-01', to: '2028-01-02', multiplier: 1.5 }],
+        warnings: [],
+        historyPeriods: [],
+      }),
+    });
+    expect(result.warnings).toEqual([]);
+    expect(result.rows).toEqual([
+      { name: 'ニューイヤー', from: '2028-01-01', to: '2028-01-02', multiplier: 1.5, source: 'wiki', occurrenceFrom: '2027-12-27' },
+      { name: 'ニューイヤー', from: '2027-01-01', to: '2027-01-01', multiplier: 2, source: 'override', occurrenceFrom: '2026-12-28' },
+      { name: 'ニューイヤー', from: '2027-01-02', to: '2027-01-03', multiplier: 1.5, source: 'override', occurrenceFrom: '2026-12-28' },
+    ]);
+  });
+
+  it('最新回のHTML取得失敗は握り潰さず例外のまま中断する（既存の生成物を壊さない）', async () => {
+    await expect(
+      resolvePageGroupSegments({
+        pageName: 'ニューイヤー',
+        group: [latestOccurrence, pastOccurrence],
+        existing: null,
+        manual: [{ from: '2027-01-01', to: '2027-01-01', multiplier: 2 }],
+        fetchLatestHtml: async () => {
+          throw new Error('HTTP 503');
+        },
+      }),
+    ).rejects.toThrow('HTTP 503');
+  });
+
+  it('最新回に睡眠EXPがなくても旧回の確定済み複数区間を落とさず、手動登録を促す警告を出す', async () => {
+    const existing = {
+      knownThrough: '2027-01-10',
+      segments: [
+        { name: 'ニューイヤー', from: '2027-01-01', to: '2027-01-01', multiplier: 2, source: 'wiki', occurrenceFrom: '2026-12-28' },
+        { name: 'ニューイヤー', from: '2027-01-02', to: '2027-01-03', multiplier: 1.5, source: 'wiki', occurrenceFrom: '2026-12-28' },
+      ],
+      history: [],
+      checked: [{ name: 'ニューイヤー', from: '2026-12-28' }],
+    };
+    const result = await resolvePageGroupSegments({
+      pageName: 'ニューイヤー',
+      group: [{ ...latestOccurrence, bonusText: 'ミニアメブースト' }, pastOccurrence],
+      existing,
+      manual: undefined,
+      fetchLatestHtml: async () => '',
+      parsePage: () => ({ segments: [], warnings: [], historyPeriods: [] }),
+    });
+    expect(result.rows).toEqual(existing.segments);
+    expect(result.warnings).toHaveLength(1);
+    expect(result.warnings[0]).toContain('events-overrides.json');
   });
 });
