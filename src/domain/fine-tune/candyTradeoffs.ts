@@ -48,7 +48,20 @@ interface Axis {
   fixed: number;
   surplus: number;
   costs: number[];
+  gap?: number;
+}
+
+interface CostAxis {
+  costs: ArrayLike<number>;
   pivot: number;
+}
+
+function splitCosts(costs: ArrayLike<number>, gap: number): CostAxis {
+  const max = costs.length - 1;
+  let pivot = Math.max(0, Math.min(max, gap));
+  while (pivot > 0 && !Number.isFinite(costs[pivot])) pivot--;
+  while (pivot < max && !Number.isFinite(costs[pivot])) pivot++;
+  return { costs, pivot };
 }
 
 function buildAxes(input: LevelPlannerInput, selected: LevelPlannerResult, evaluated: EvaluatedRows,
@@ -63,7 +76,7 @@ function buildAxes(input: LevelPlannerInput, selected: LevelPlannerResult, evalu
     const view = evaluated.byId.get(p.pokemonId)!;
     if (!movable.has(p.pokemonId)) {
       const reserved = line.candyDemandMet && line.effectiveTargetReached ? undefined : line.candySupply;
-      return { units: candy, fixed: boost, surplus, costs: [line.dreamShardsUsed], pivot: 0, reserved };
+      return { units: candy, fixed: boost, surplus, costs: [line.dreamShardsUsed], reserved };
     }
 
     const units = candy + boost;
@@ -83,7 +96,7 @@ function buildAxes(input: LevelPlannerInput, selected: LevelPlannerResult, evalu
       if (unitsByBoost) unitsByBoost[b] = actual;
       if (direct || actual === units) costs[b] = run.shards;
     }
-    if (direct) return { units, unitsByBoost, fixed: 0, surplus, costs, pivot: 0 };
+    if (direct) return { units, unitsByBoost, fixed: 0, surplus, costs };
 
     // 共有在庫は現行案で使った分を各行に確保。残りは先頭から一度だけ数える。
     const used = line.candySupply;
@@ -93,16 +106,8 @@ function buildAxes(input: LevelPlannerInput, selected: LevelPlannerResult, evalu
     const typeValue = (used.type.s + (stock?.s ?? 0)) * s + (used.type.m + (stock?.m ?? 0)) * m;
     delete types[p.type];
     const gap = units + surplus - used.species - unassigned - typeValue;
-    // 万能S・M・Lでちょうど作れない不足量では、そのまま復元できない。
-    for (let b = Math.max(0, gap - 37); b < gap && b <= max; b++) {
-      const need = gap - b;
-      if (minimumSmall(need) * CANDY_VALUES.universal.s > need) costs[b] = Infinity;
-    }
     if (boost <= max) costs[boost] = line.dreamShardsUsed;
-    let pivot = Math.max(0, Math.min(max, gap));
-    while (pivot > 0 && !Number.isFinite(costs[pivot])) pivot--;
-    while (pivot < max && !Number.isFinite(costs[pivot])) pivot++;
-    return { units, fixed: 0, surplus, costs, pivot };
+    return { units, fixed: 0, surplus, costs, gap };
   });
 }
 
@@ -227,7 +232,7 @@ type Checkpoint = () => Promise<boolean>;
  * 余り・アメ合計を変えずに、万能の必要数が減る区間と種族在庫が残る区間を
  * 分けて畳み込む。2表の最安値は下限。復元後の費用と交換内訳で採否を決める。
  */
-async function costTable(axes: Axis[], budget: number, tail: boolean, checkpoint: Checkpoint) {
+async function costTable(axes: CostAxis[], budget: number, tail: boolean, checkpoint: Checkpoint) {
   let costs = new Float64Array(budget + 1).fill(Infinity);
   costs[0] = 0;
   const path: Uint32Array[] = [];
@@ -267,6 +272,20 @@ async function costTable(axes: Axis[], budget: number, tail: boolean, checkpoint
       return v;
     },
   };
+}
+
+async function offerByCost(axes: CostAxis[], budget: number, checkpoint: Checkpoint, offer: (v: number[]) => void) {
+  const head = await costTable(axes, budget, false, checkpoint);
+  if (!head) return false;
+  const tail = await costTable(axes, budget, true, checkpoint);
+  if (!tail) return false;
+  for (let e = 0; e <= budget; e++) {
+    if (e % 128 === 0 && !await checkpoint()) return false;
+    if (!Number.isFinite(head.costs[budget - e] + tail.costs[e])) continue;
+    const extra = tail.restore(e);
+    offer(head.restore(budget - e).map((b, i) => b + extra[i]));
+  }
+  return true;
 }
 
 export async function candyAllocations(input: LevelPlannerInput, selected: LevelPlannerResult,
@@ -309,15 +328,52 @@ export async function candyAllocations(input: LevelPlannerInput, selected: Level
     visit(0, budget);
     return candidates;
   }
-  const head = await costTable(axes, budget, false, checkpoint);
-  if (!head) return [];
-  const tail = await costTable(axes, budget, true, checkpoint);
-  if (!tail) return [];
-  for (let e = 0; e <= budget; e++) {
-    if (e % 128 === 0 && !await checkpoint()) break;
-    if (!Number.isFinite(head.costs[budget - e] + tail.costs[e])) continue;
-    const extra = tail.restore(e);
-    offer(head.restore(budget - e).map((b, i) => b + extra[i]));
+  // 今の取り分で払える候補も残す。系統内で取り分を変えるときはこの端数制約も変わる。
+  const groups = new Map<string, number[]>();
+  const individual = axes.map((axis, i) => {
+    if (axis.gap === undefined) return { costs: axis.costs, pivot: 0 };
+    const p = input.pokemonList[i];
+    const key = `${p.candyFamilyKey}:${p.type}`;
+    const group = groups.get(key);
+    if (group) group.push(i);
+    else groups.set(key, [i]);
+    const costs = axis.costs.slice();
+    const boost = selected.pokemonResults[i].reachableLine.boostedCandyUnits;
+    for (let b = Math.max(0, axis.gap - 37); b < axis.gap && b < costs.length; b++) {
+      const need = axis.gap - b;
+      if (b !== boost && minimumSmall(need) * CANDY_VALUES.universal.s > need) costs[b] = Infinity;
+    }
+    return splitCosts(costs, axis.gap);
+  });
+  if (!await offerByCost(individual, budget, checkpoint, offer)) return [];
+
+  // 同系統・同タイプの行は、1匹のアメブを増やして浮く種族アメを別の行に回せる。
+  // 系統のアメブ合計ごとに最安の内訳を求め、万能が不要になる境目も系統全体で扱う。
+  const combined = individual.slice();
+  const restore: ((v: number[]) => boolean)[] = [];
+  for (const group of groups.values()) {
+    if (group.length < 2) continue;
+    const members = group.map(i => ({ costs: axes[i].costs, pivot: axes[i].costs.length - 1 }));
+    const limit = Math.min(budget, members.reduce((n, a) => n + a.pivot, 0));
+    const family = await costTable(members, limit, false, checkpoint);
+    if (!family) return [];
+    const gap = group.reduce((n, i) => n + axes[i].gap!, 0);
+    combined[group[0]] = splitCosts(family.costs, gap);
+    for (const i of group.slice(1)) combined[i] = { costs: [0], pivot: 0 };
+    restore.push(v => {
+      // 前半と後半を足すと、EXPの段差でアメ合計を維持できない個数になることがある。
+      const total = v[group[0]];
+      if (!Number.isFinite(family.costs[total])) return false;
+      const boosts = family.restore(total);
+      group.forEach((i, j) => { v[i] = boosts[j]; });
+      return true;
+    });
+  }
+  if (restore.length) {
+    await offerByCost(combined, budget, checkpoint, v => {
+      for (const expand of restore) if (!expand(v)) return;
+      offer(v);
+    });
   }
   return candidates;
 }

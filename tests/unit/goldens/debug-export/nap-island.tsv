@@ -41,3 +41,5 @@ selected	1	Golden nap-ticket	25	0	0	0	0	10	225	true	0	0	0	0	0	0	0	0
 selected	2	Golden nap-up	25	0	0	0	0	10	225	true	0	0	0	0	0	0	0	0
 remaining	universalS	universalM	universalL	boostCandy	dreamShards
 selected	0	0	0	350	0
+typeCandy	type	initialS	initialM	usedS	usedM	remainingS	remainingM
+stock	Electric	0	0	0	0	0	0

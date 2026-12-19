@@ -204,7 +204,8 @@ function raiseReport(base: Pick<FineTuneBase, "boostLimit">, before: Point, afte
     const b = before.resultById.get(row.id)?.reachableLine;
     const a = after.resultById.get(row.id)?.reachableLine;
     if (b === undefined || a === undefined) continue;
-    const diff = compareLines(a, b);
+    const diff = compareLines(a, b) || (isSleepLevelTarget(row)
+      ? Number(a.effectiveTargetReached) - Number(b.effectiveTargetReached) : 0);
     if (lead === null && diff > 0) lead = { rowId: row.id, title: row.title };
     const change: RaiseRowChange = {
       rowId: row.id,
@@ -370,9 +371,19 @@ function firstOf(point: Point, pred: (res: PokemonPlanResult) => boolean): Pokem
 /** 届かない行（`isDemandMet` でない行）が無いか */
 const allDemandMet = (point: Point): boolean => firstOf(point, (res) => !isDemandMet(res)) === undefined;
 
-/** 個数指定でアメブ枠が足りないと、個数を配り終えても到達点に届かない。 */
+/** アメブ枠が足りないと、個数を配り終えても到達点に届かない。 */
 function unmetTarget(point: Point): PokemonPlanResult | undefined {
   return firstOf(point, (res) => !res.reachableLine.effectiveTargetReached);
+}
+
+/** 睡眠時間から逆算したアメの個数は、アメブを動かすと変わる。手入力の個数指定とは区別する。 */
+function isSleepLevelTarget(row: CalcRow): boolean {
+  return row.sleepTargetHours !== undefined && row.candyTarget === undefined;
+}
+
+function hasUnmetSleepTarget(point: Point): boolean {
+  return point.rows.some(row => isSleepLevelTarget(row)
+    && point.resultById.get(row.id)?.reachableLine.effectiveTargetReached === false);
 }
 
 /**
@@ -395,7 +406,8 @@ export function checkRaise(input: {
     const short = unmetTarget(point);
     if (short) {
       const size = variableIdsOf(rows, evaluated, input.boostLocks ?? {}).size;
-      if (((plannerInput.options?.itemCompareMode ?? "surplusFirst") === "surplusFirst" && size > 0)
+      const mode = plannerInput.options?.itemCompareMode ?? "surplusFirst";
+      if ((size > 0 && (mode === "surplusFirst" || hasUnmetSleepTarget(point)))
         || (size >= 2 && universalValue(plannerInput.candyInventory.universal) > 0)) return { kind: "possible" };
     }
     return short === undefined ? { kind: "possible" } : { kind: "unchanged", limitingFactor: short.constraintDiagnosis.limitingFactor };
@@ -437,7 +449,11 @@ export async function raiseLevels(input: RaiseInput): Promise<RaiseOutcome> {
   const initial = pointOf(input.rows, evaluated, initialResult);
   if (cancelled()) return { kind: "cancelled" };
   if (input.initialResult === undefined) input.onInitialResult?.(initialResult);
-  const optimize = allDemandMet(initial) && (mode !== "surplusFirst" || !unmetTarget(initial));
+  const short = unmetTarget(initial);
+  const demandMet = allDemandMet(initial);
+  const optimize = demandMet && !short;
+  const shortAfterAllocation = mode !== "surplusFirst" && demandMet ? short : undefined;
+  const recoverSleep = !!shortAfterAllocation && hasUnmetSleepTarget(initial);
   // モデルは節約するもの・直し・呼び出しをまたいで使い回す（到達の決め方は同じ直しの個数なら1回だけ求める）。
   // 今の結果は同じプランナーへの入力を解いたものなので、キーは動かす行と入力で足りる
   const allVariableIds = variableIdsOf(input.rows, evaluated, boostLocks);
@@ -510,8 +526,9 @@ export async function raiseLevels(input: RaiseInput): Promise<RaiseOutcome> {
     const surplus = (r: LevelPlannerResult) => r.pokemonResults.reduce((n, p) => n + p.reachableLine.surplusCandyValue, 0);
     const originalSurplus = surplus(target.result);
     const remaining = (r: LevelPlannerResult) => universalValue(r.summary.universalCandyRemaining);
-    const minimumRemaining = plannerInput!.selectedSupply?.minimumRemaining
-      ?? (optimize ? remaining(initialResult) : Math.min(remaining(initialResult), remaining(target.result)));
+    // 未達時に保存した残数を守ると、目標に届くために万能アメを使った案まで除外してしまう。
+    const savedMinimum = plannerInput!.selectedSupply?.minimumRemaining ?? remaining(initialResult);
+    const minimumRemaining = optimize ? savedMinimum : Math.min(savedMinimum, remaining(target.result));
     const carryover = totalRemainder(target.result).carryover;
     function matchesTarget(r: LevelPlannerResult, remainder: number) {
       if (r.summary.totalNeed.totalCandyUnits !== total || surplus(r) !== remainder
@@ -652,12 +669,16 @@ export async function raiseLevels(input: RaiseInput): Promise<RaiseOutcome> {
       const candidate = pointOf(rows, next, result);
       if (mode === "surplusFirst") modelPoints.push(candidate);
 
-      // 全員達成時は、全員の目標を維持して選んだ資源が実際に減る案だけを採用する。
-      const improved = optimize
-        ? allDemandMet(candidate) && unmetTarget(candidate) === undefined && (saving === "candy"
+      // 睡眠込みで未達なら、達成に追加のアメが必要でも全員が届く案を採る。
+      let improved: boolean;
+      if (optimize || recoverSleep) {
+        const saved = saving === "candy"
           ? candyUsedOf(candidate) < candyUsedOf(initial)
-          : candidate.result.summary.dreamShardsRemaining > initial.result.summary.dreamShardsRemaining)
-        : compareReach(candidate.resultById, initial.resultById, initial.rows) > 0;
+          : candidate.result.summary.dreamShardsRemaining > initial.result.summary.dreamShardsRemaining;
+        improved = (recoverSleep || saved) && allDemandMet(candidate) && !unmetTarget(candidate);
+      } else {
+        improved = compareReach(candidate.resultById, initial.resultById, initial.rows) > 0;
+      }
       const keepsGate = mode !== "surplusFirst" || surplusGateBreakers(candidate).length === 0;
       if (improved && keepsGate) return finish(candidate, "raised");
       if (improved) surplusGated = true;
@@ -689,9 +710,8 @@ export async function raiseLevels(input: RaiseInput): Promise<RaiseOutcome> {
     if (!input.includeTradeoffs || (input.savings && !input.savings.includes("candy"))) return unchanged;
     return withTradeoffs([{ savings: ["candy"], rows: initial.rows, result: initialResult, report: raiseReport(base, initial, initial) }], [], unchanged);
   }
-  if (optimize) {
-    const short = unmetTarget(initial);
-    if (short) return currentTradeoffs({ kind: "unchanged", limitingFactor: short.constraintDiagnosis.limitingFactor });
+  if (shortAfterAllocation && !recoverSleep) {
+    return currentTradeoffs({ kind: "unchanged", limitingFactor: shortAfterAllocation.constraintDiagnosis.limitingFactor });
   }
   if (mode === "surplusFirst") {
     // 両方向のモデル案を先に検証し、残り時間でアイテムの粒度と固定行の影響を調べる。
@@ -866,7 +886,7 @@ export async function raiseLevels(input: RaiseInput): Promise<RaiseOutcome> {
   }
   if (options.length > 0) return withTradeoffs(options, modelPoints);
   if (timedOut) return { kind: "unchanged", limitingFactor: null, timedOut: true };
-  const limitingFactor = limitingFactorOf(initial);
+  const limitingFactor = limitingFactorOf(initial) ?? short?.constraintDiagnosis.limitingFactor ?? null;
   const unchanged: RaiseOutcome = surplusGated ? { kind: "unchanged", limitingFactor, surplusGated: true } : { kind: "unchanged", limitingFactor };
   return currentTradeoffs(unchanged);
 }

@@ -416,6 +416,15 @@ function buildFeasibilityTsv(context: DebugExportContext): string[] {
     'selected', witness.remaining.universal.s, witness.remaining.universal.m,
     witness.remaining.universal.l, witness.remaining.boostCandy, witness.remaining.dreamShards,
   ].map(tsvCell).join('\t'));
+  // 最適化で初めて使うタイプも再現できるよう、未使用の在庫も含めてタイプごとにまとめる。
+  lines.push('typeCandy\ttype\tinitialS\tinitialM\tusedS\tusedM\tremainingS\tremainingM');
+  for (const type of Object.keys(witness.remaining.typeCandy).sort()) {
+    const initial = context.inventorySnapshot.typeCandy[type] ?? { s: 0, m: 0 };
+    const remaining = witness.remaining.typeCandy[type];
+    lines.push([
+      'stock', type, initial.s, initial.m, initial.s - remaining.s, initial.m - remaining.m, remaining.s, remaining.m,
+    ].map(tsvCell).join('\t'));
+  }
   return lines;
 }
 
