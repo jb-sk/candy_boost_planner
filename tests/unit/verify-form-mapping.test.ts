@@ -19,6 +19,8 @@ import {
   parseGeneratedNamesIndex,
   verifyAndFixFormMapping,
 } from "../../scripts/verify-form-mapping.mjs";
+import { candyFamilyByPokedexId } from "../../src/domain/pokesleep/_generated/candy-family";
+import { pokemonMaster } from "../../src/domain/pokesleep/pokemon-master";
 
 const ROOT = new URL("../../", import.meta.url);
 const ROOT_DIR = fileURLToPath(ROOT);
@@ -1991,7 +1993,10 @@ describe("verify-form-mapping", () => {
       expect(boolDexExit).not.toBe(0);
       expect(boolDexStderr).toContain("dexNo が不正");
 
-      // アメ系統生成も先頭コメント内の空配列を無視して実マスター 237 種を読み、空配列マスターはエラー停止する
+      // アメ系統生成も先頭コメント内の空配列を無視して実マスターの全種を読み、空配列マスターはエラー停止する。
+      // 種数・系統数はポケモンの追加で増えるため、固定値にせず実データから求める
+      const masterIdCount = new Set(pokemonMaster.map((entry) => entry.pokedexId)).size;
+      const candyFamilyCount = new Set<number>(Object.values(candyFamilyByPokedexId)).size;
       const candyCommentOut = execFileSync(
         process.execPath,
         [
@@ -2002,7 +2007,9 @@ describe("verify-form-mapping", () => {
         ],
         { encoding: "utf8" },
       );
-      expect(candyCommentOut).toContain("has_changes=false ids=237 families=109");
+      expect(candyCommentOut).toContain(
+        `has_changes=false ids=${masterIdCount} families=${candyFamilyCount}\n`,
+      );
 
       let candyEmptyExit = 0;
       let candyEmptyStderr = "";
