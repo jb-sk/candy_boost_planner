@@ -3349,6 +3349,24 @@ export const pokemonMaster: PokemonMasterEntry[] = [
     "link": "https://wikiwiki.jp/poke_sleep/%E3%83%AA%E3%82%AA%E3%83%AB"
   },
   {
+    "dexNo": 447,
+    "pokedexId": 447,
+    "form": 2,
+    "formLabelJa": "ホリデー",
+    "nameJa": "リオル(ホリデー)",
+    "baseNameJa": "リオル",
+    "specialty": "Skills",
+    "type": "Fighting",
+    "typeJa": "かくとう",
+    "expType": 600,
+    "ingredients": {
+      "a": "nuts",
+      "b": "potato",
+      "c": "egg"
+    },
+    "link": "https://wikiwiki.jp/poke_sleep/%E3%83%AA%E3%82%AA%E3%83%AB%28%E3%83%9B%E3%83%AA%E3%83%87%E3%83%BC%29"
+  },
+  {
     "dexNo": 448,
     "pokedexId": 448,
     "form": 0,
@@ -4297,6 +4315,42 @@ export const pokemonMaster: PokemonMasterEntry[] = [
       "c": "leek"
     },
     "link": "https://wikiwiki.jp/poke_sleep/%E3%82%B9%E3%83%88%E3%83%AA%E3%83%B3%E3%83%80%E3%83%BC%28%E3%83%AD%E3%83%BC%E3%81%AA%E3%81%99%E3%81%8C%E3%81%9F%29"
+  },
+  {
+    "dexNo": 872,
+    "pokedexId": 872,
+    "form": 0,
+    "formLabelJa": null,
+    "nameJa": "ユキハミ",
+    "baseNameJa": "ユキハミ",
+    "specialty": "Skills",
+    "type": "Ice",
+    "typeJa": "こおり",
+    "expType": 600,
+    "ingredients": {
+      "a": "coffee",
+      "b": "nuts",
+      "c": "honey"
+    },
+    "link": "https://wikiwiki.jp/poke_sleep/%E3%83%A6%E3%82%AD%E3%83%8F%E3%83%9F"
+  },
+  {
+    "dexNo": 873,
+    "pokedexId": 873,
+    "form": 0,
+    "formLabelJa": null,
+    "nameJa": "モスノウ",
+    "baseNameJa": "モスノウ",
+    "specialty": "Skills",
+    "type": "Ice",
+    "typeJa": "こおり",
+    "expType": 600,
+    "ingredients": {
+      "a": "coffee",
+      "b": "nuts",
+      "c": "honey"
+    },
+    "link": "https://wikiwiki.jp/poke_sleep/%E3%83%A2%E3%82%B9%E3%83%8E%E3%82%A6"
   },
   {
     "dexNo": 906,

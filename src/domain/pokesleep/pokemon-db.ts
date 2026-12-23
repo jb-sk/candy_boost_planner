@@ -4110,6 +4110,28 @@ export const pokemonDb: PokemonDbEntry[] = [
     "link": "https://wikiwiki.jp/poke_sleep/%E3%83%AA%E3%82%AA%E3%83%AB"
   },
   {
+    "dexNo": 447,
+    "nameJa": "リオル(ホリデー)",
+    "specialtyJa": "スキル",
+    "sleepTypeJa": "ぐっすり",
+    "berryJa": [
+      "クラボのみ"
+    ],
+    "ingAJa": [
+      "ひとくちナッツ"
+    ],
+    "ingBJa": [
+      "ほっこりポテト"
+    ],
+    "ingCJa": [
+      "とくせんエッグ"
+    ],
+    "mainSkillJa": "おてつだいカバーS",
+    "fp": 5,
+    "helpSeconds": 2900,
+    "link": "https://wikiwiki.jp/poke_sleep/%E3%83%AA%E3%82%AA%E3%83%AB%28%E3%83%9B%E3%83%AA%E3%83%87%E3%83%BC%29"
+  },
+  {
     "dexNo": 448,
     "nameJa": "ルカリオ",
     "specialtyJa": "スキル",
@@ -5274,6 +5296,50 @@ export const pokemonDb: PokemonDbEntry[] = [
     "fp": 20,
     "helpSeconds": 3100,
     "link": "https://wikiwiki.jp/poke_sleep/%E3%82%B9%E3%83%88%E3%83%AA%E3%83%B3%E3%83%80%E3%83%BC%28%E3%83%AD%E3%83%BC%E3%81%AA%E3%81%99%E3%81%8C%E3%81%9F%29"
+  },
+  {
+    "dexNo": 872,
+    "nameJa": "ユキハミ",
+    "specialtyJa": "スキル",
+    "sleepTypeJa": "うとうと",
+    "berryJa": [
+      "チーゴのみ"
+    ],
+    "ingAJa": [
+      "めざましコーヒー"
+    ],
+    "ingBJa": [
+      "ひとくちナッツ"
+    ],
+    "ingCJa": [
+      "あまいミツ"
+    ],
+    "mainSkillJa": "げんきオールS",
+    "fp": 5,
+    "helpSeconds": 5800,
+    "link": "https://wikiwiki.jp/poke_sleep/%E3%83%A6%E3%82%AD%E3%83%8F%E3%83%9F"
+  },
+  {
+    "dexNo": 873,
+    "nameJa": "モスノウ",
+    "specialtyJa": "スキル",
+    "sleepTypeJa": "うとうと",
+    "berryJa": [
+      "チーゴのみ"
+    ],
+    "ingAJa": [
+      "めざましコーヒー"
+    ],
+    "ingBJa": [
+      "ひとくちナッツ"
+    ],
+    "ingCJa": [
+      "あまいミツ"
+    ],
+    "mainSkillJa": "げんきオールS",
+    "fp": 20,
+    "helpSeconds": 3100,
+    "link": "https://wikiwiki.jp/poke_sleep/%E3%83%A2%E3%82%B9%E3%83%8E%E3%82%A6"
   },
   {
     "dexNo": 906,

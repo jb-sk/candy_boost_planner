@@ -221,6 +221,8 @@ export const pokemonNameEnByDexNo: Record<number, string> = {
   845: "Cramorant",
   848: "Toxel",
   849: "Toxtricity",
+  872: "Snom",
+  873: "Frosmoth",
   906: "Sprigatito",
   907: "Floragato",
   908: "Meowscarada",
