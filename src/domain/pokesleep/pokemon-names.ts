@@ -240,6 +240,8 @@ export const pokemonNameJaByIdForm = {
   "780": "ジジーロン",
   "845": "ウッウ",
   "848": "エレズン",
+  "872": "ユキハミ",
+  "873": "モスノウ",
   "906": "ニャオハ",
   "907": "ニャローテ",
   "908": "マスカーニャ",
@@ -263,6 +265,7 @@ export const pokemonNameJaByIdForm = {
   "8217": "ピカチュウ(ホリデー)",
   "8325": "イーブイ(ホリデー)",
   "8555": "タマザラシ(ホリデー)",
+  "8639": "リオル(ホリデー)",
   "12325": "ロコン(アローラ)",
   "12326": "キュウコン(アローラ)",
   "16578": "ウパー(パルデア)",
@@ -502,6 +505,8 @@ export const pokemonExpTypeByIdForm = {
   "780": 600,
   "845": 600,
   "848": 600,
+  "872": 600,
+  "873": 600,
   "906": 600,
   "907": 600,
   "908": 600,
@@ -525,6 +530,7 @@ export const pokemonExpTypeByIdForm = {
   "8217": 600,
   "8325": 600,
   "8555": 600,
+  "8639": 600,
   "12325": 600,
   "12326": 600,
   "16578": 600,
@@ -764,6 +770,8 @@ export const pokemonSpecialtyByIdForm = {
   "780": "Ingredients",
   "845": "Ingredients",
   "848": "Skills",
+  "872": "Skills",
+  "873": "Skills",
   "906": "Ingredients",
   "907": "Ingredients",
   "908": "Ingredients",
@@ -787,6 +795,7 @@ export const pokemonSpecialtyByIdForm = {
   "8217": "Skills",
   "8325": "Berries",
   "8555": "Skills",
+  "8639": "Skills",
   "12325": "Berries",
   "12326": "Berries",
   "16578": "Ingredients",
@@ -1026,6 +1035,8 @@ export const pokemonTypeByIdForm = {
   "780": "Dragon",
   "845": "Flying",
   "848": "Poison",
+  "872": "Ice",
+  "873": "Ice",
   "906": "Grass",
   "907": "Grass",
   "908": "Dark",
@@ -1049,6 +1060,7 @@ export const pokemonTypeByIdForm = {
   "8217": "Electric",
   "8325": "Normal",
   "8555": "Ice",
+  "8639": "Fighting",
   "12325": "Ice",
   "12326": "Ice",
   "16578": "Poison",
@@ -1288,6 +1300,8 @@ export const pokemonTypeJaByIdForm = {
   "780": "ドラゴン",
   "845": "ひこう",
   "848": "どく",
+  "872": "こおり",
+  "873": "こおり",
   "906": "くさ",
   "907": "くさ",
   "908": "あく",
@@ -1311,6 +1325,7 @@ export const pokemonTypeJaByIdForm = {
   "8217": "でんき",
   "8325": "ノーマル",
   "8555": "こおり",
+  "8639": "かくとう",
   "12325": "こおり",
   "12326": "こおり",
   "16578": "どく",
@@ -2404,6 +2419,16 @@ export const pokemonIngredientsByIdForm = {
     "b": "apple",
     "c": "leek"
   },
+  "872": {
+    "a": "coffee",
+    "b": "nuts",
+    "c": "honey"
+  },
+  "873": {
+    "a": "coffee",
+    "b": "nuts",
+    "c": "honey"
+  },
   "906": {
     "a": "potato",
     "b": "milk",
@@ -2518,6 +2543,11 @@ export const pokemonIngredientsByIdForm = {
     "a": "oil",
     "b": "sausage",
     "c": "ginger"
+  },
+  "8639": {
+    "a": "nuts",
+    "b": "potato",
+    "c": "egg"
   },
   "12325": {
     "a": "soy",
@@ -3177,6 +3207,9 @@ export const pokemonIdFormsByNameJa = {
   "リオル": [
     447
   ],
+  "リオル(ホリデー)": [
+    8639
+  ],
   "ルカリオ": [
     448
   ],
@@ -3335,6 +3368,12 @@ export const pokemonIdFormsByNameJa = {
   ],
   "ストリンダー(ロー)": [
     25425
+  ],
+  "ユキハミ": [
+    872
+  ],
+  "モスノウ": [
+    873
   ],
   "ニャオハ": [
     906
